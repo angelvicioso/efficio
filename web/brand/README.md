@@ -40,3 +40,9 @@ R1 Inscription · R2 Laurel · R3 Dictionary entry · R4 Seal (EFFICIO · EX · 
 Fonts: Cinzel (Roman capitals) and Cormorant Garamond, both free (SIL Open Font License), with Inter for body text.
 `latin.html` is the source; it expects the font files from @fontsource/cinzel and @fontsource/cormorant-garamond.
 Have any Latin wording (mottos, phrases) checked by someone who reads Latin before using it publicly.
+
+## Script-e badge (`badge/`)
+Round badge with a four-lobed frame and a script "e" with a gold offset shadow, inspired by classic beer-label roundels.
+Uses Efficio's colors (navy, gold, blue), not the reference's red and green, so it stays our own mark.
+`b1`–`b4`: script choices (Pinyon Script, Playball, Great Vibes, Alex Brush; all SIL Open Font License).
+`c1`–`c4`: color schemes using Playball. `e-badges.png`: overview. The SVGs use web fonts; convert the chosen one to outlines.
