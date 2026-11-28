@@ -1,0 +1,31 @@
+<html><head><style>
+@font-face{font-family:"Inter Variable";src:url(inter-latin-wght-normal.woff2) format("woff2");font-weight:100 900}
+body{margin:0;background:#f6f7f9;font-family:"Inter Variable";padding:18px;color:#16191f}
+.row{display:grid;grid-template-columns:190px 1fr 1fr 70px;gap:16px;align-items:center;margin-bottom:14px;background:#fff;border:1px solid #dde1e7;border-radius:12px;padding:14px}
+.l{font-weight:700}.l small{display:block;font-weight:400;color:#5d6573;font-size:12px;margin-top:2px}
+.on-light,.on-dark{height:96px;display:flex;align-items:center;justify-content:center;border-radius:10px}
+.on-light{background:#f6f8fb}.on-dark{background:#0d2440}
+.ic{width:56px;height:56px;border-radius:13px;background:#0d2440;display:flex;align-items:center;justify-content:center;color:#fff}
+.b{color:#3d9bff}.dark .ink{color:#fff}.ink{color:#0d2440}
+/* W1 */ .w1{font-weight:750;font-size:40px;letter-spacing:.16em}
+/* W2 */ .w2{font-weight:650;font-size:46px;letter-spacing:-.03em}
+/* W3 */ .w3{font-weight:800;font-size:40px;letter-spacing:.06em}
+/* W4 */ .w4{font-weight:300;font-size:42px;letter-spacing:.22em}.w4 b{font-weight:800}
+/* W5 */ .w5{font-weight:700;font-size:44px;letter-spacing:-.02em;position:relative}
+.w5 .o{display:inline-block;width:.52em;height:.52em;border:.11em solid #3d9bff;border-radius:50%;margin-left:.04em;vertical-align:-.02em;box-sizing:border-box}
+/* W6 */ .w6{font-weight:700;font-size:40px;letter-spacing:.12em;padding-bottom:6px;border-bottom:4px solid #3d9bff;position:relative}
+.w6:after{content:"";position:absolute;right:-10px;bottom:-9px;border-left:12px solid #3d9bff;border-top:7px solid transparent;border-bottom:7px solid transparent}
+</style></head><body>
+<div class=row><div class=l>W1 · Classic caps<small>Bold, widely spaced capitals. Confident and timeless, like the deck's EFFICIO.</small></div><div class=on-light><span class=ink><span class=w1>EFFICIO</span></span></div><div class='on-dark dark'><span class=ink><span class=w1>EFFICIO</span></span></div><div class=ic><span style='font-weight:800;font-size:30px'>E</span></div></div>
+<div class=row><div class=l>W2 · Friendly lowercase<small>Lowercase, tight spacing, blue dots on both i's: two parties, one booking.</small></div>
+<div class=on-light><svg class=w2svg width="240" height="72" viewBox="0 0 240 72"><text x="6" y="54" font-family="Inter Variable" font-weight="650" font-size="56" letter-spacing="-1" style="font-variant-ligatures:none;font-feature-settings:'liga' 0" fill="#0d2440">effıcıo</text></svg></div><div class='on-dark'><svg class=w2svg width="240" height="72" viewBox="0 0 240 72"><text x="6" y="54" font-family="Inter Variable" font-weight="650" font-size="56" letter-spacing="-1" style="font-variant-ligatures:none;font-feature-settings:'liga' 0" fill="#ffffff">effıcıo</text></svg></div>
+<div class=ic><span style="font-weight:700;font-size:34px;margin-top:-4px">e</span></div></div>
+<div class=row><div class=l>W3 · Blue I's<small>Heavy caps with both I's in blue, echoing the deck's styled i.</small></div><div class=on-light><span class=ink><span class=w3>EFF<span class=b>I</span>C<span class=b>I</span>O</span></span></div><div class='on-dark dark'><span class=ink><span class=w3>EFF<span class=b>I</span>C<span class=b>I</span>O</span></span></div><div class=ic><span style='font-weight:800;font-size:30px'>E</span></div></div>
+<div class=row><div class=l>W4 · Light + bold<small>Thin EFFI, heavy CIO: a modern two-weight look, often used by tech firms.</small></div><div class=on-light><span class=ink><span class=w4>EFFI<b>CIO</b></span></span></div><div class='on-dark dark'><span class=ink><span class=w4>EFFI<b>CIO</b></span></span></div><div class=ic><span style='font-weight:800;font-size:30px'>E</span></div></div>
+<div class=row><div class=l>W5 · Target o<small>The final o becomes a blue target ring: hitting the cutoff.</small></div><div class=on-light><span class=ink><span class=w5>effici<span class=o></span></span></span></div><div class='on-dark dark'><span class=ink><span class=w5>effici<span class=o></span></span></span></div><div class=ic><span class=w5 style='font-size:40px;color:#fff'><span class=o style='width:.6em;height:.6em'></span></span></div></div>
+<div class=row><div class=l>W6 · Forward line<small>Caps on a blue line ending in an arrow: cargo moving forward, on time.</small></div><div class=on-light><span class=ink><span class=w6>EFFICIO</span></span></div><div class='on-dark dark'><span class=ink><span class=w6>EFFICIO</span></span></div><div class=ic><span style='font-weight:800;font-size:28px;border-bottom:3px solid #3d9bff;padding-bottom:1px'>E</span></div></div>
+<script>
+document.fonts.ready.then(()=>{for(const svg of document.querySelectorAll('.w2svg')){const t=svg.querySelector('text');
+for(const i of [3,5]){const b=t.getExtentOfChar(i);const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+c.setAttribute('cx',b.x+b.width/2);c.setAttribute('cy',13);c.setAttribute('r',5.4);c.setAttribute('fill','#3d9bff');svg.appendChild(c);}}document.body.dataset.ready=1;});
+</script></body></html>

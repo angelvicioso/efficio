@@ -28,3 +28,8 @@ These are drawn shapes for the POC; a designer should refine the chosen one befo
 - `N.svg`: Porthole (a ship's window onto the terminal)
 - `P.svg`: Route e (a lowercase e drawn as one shipping route)
 - `logo-more.png`: all five side by side; `alt2.py` regenerates them
+
+## Name-only logos (`wordmarks/`)
+W1 Classic caps · W2 Friendly lowercase (blue dots on the i's) · W3 Blue I's · W4 Light + bold · W5 Target o · W6 Forward line.
+`wordmarks.png` shows each on light and navy with its small icon; `word.html` is the source (needs the Inter font file next to it).
+A chosen wordmark should be converted to outlines (shapes) before use outside the app.
