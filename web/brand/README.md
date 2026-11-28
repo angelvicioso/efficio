@@ -33,3 +33,10 @@ These are drawn shapes for the POC; a designer should refine the chosen one befo
 W1 Classic caps · W2 Friendly lowercase (blue dots on the i's) · W3 Blue I's · W4 Light + bold · W5 Target o · W6 Forward line.
 `wordmarks.png` shows each on light and navy with its small icon; `word.html` is the source (needs the Inter font file next to it).
 A chosen wordmark should be converted to outlines (shapes) before use outside the app.
+
+## Latin-inspired (`latin/`)
+"Efficio" is Latin: ex (out) + facio (I make) = I bring about, I accomplish. Same "ex-" as export.
+R1 Inscription · R2 Laurel · R3 Dictionary entry · R4 Seal (EFFICIO · EX · FACIO · MMXXVI) · R5 Classical + modern.
+Fonts: Cinzel (Roman capitals) and Cormorant Garamond, both free (SIL Open Font License), with Inter for body text.
+`latin.html` is the source; it expects the font files from @fontsource/cinzel and @fontsource/cormorant-garamond.
+Have any Latin wording (mottos, phrases) checked by someone who reads Latin before using it publicly.
