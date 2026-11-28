@@ -18,7 +18,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function TeamPage({ params }: { params: Promise<{ org: string }> }) {
+export default async function TeamPage({ params, searchParams }: { params: Promise<{ org: string }>; searchParams: Promise<{ manage?: string }> }) {
+  const { manage } = await searchParams;
   const { org: slug } = await params;
   const { user, org } = await requireTeamManager(slug);
   const accounts = accountService();
@@ -183,15 +184,15 @@ export default async function TeamPage({ params }: { params: Promise<{ org: stri
         )}
       </section>
 
-      {isSuper && <OrganizationLifecycle org={org} />}
+      {isSuper && <OrganizationLifecycle org={org} open={manage === "1"} />}
     </>
   );
 }
 
 /** Super admins only (D-041): pause a company, or delete it for good. */
-function OrganizationLifecycle({ org }: { org: Organization }) {
+function OrganizationLifecycle({ org, open }: { org: Organization; open: boolean }) {
   return (
-    <details className="card danger-zone">
+    <details className="card danger-zone" id="manage" open={open}>
       <summary>{org.deactivatedAt ? "Reactivate or delete this organization" : "Deactivate or delete this organization"}</summary>
       {org.deactivatedAt ? (
         <>

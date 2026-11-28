@@ -63,6 +63,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                 <th>Email domains</th>
                 <th>Users</th>
                 <th>Bookings</th>
+                <th>Manage</th>
               </tr>
             </thead>
             <tbody>
@@ -87,6 +88,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                     <Link href={`/o/${o.slug}/team`}>{o.userCount}</Link>
                   </td>
                   <td>{o.bookingCount}</td>
+                  <td>
+                    <Link href={`/o/${o.slug}/team?manage=1#manage`} className="small">
+                      {o.deactivatedAt ? "Reactivate or delete" : "Deactivate or delete"}
+                    </Link>
+                  </td>
                 </tr>
               ))}
             </tbody>
