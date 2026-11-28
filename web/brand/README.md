@@ -20,3 +20,11 @@ These are drawn shapes for the POC; a designer should refine the chosen one befo
 - `I.svg`: Converge (many lanes merge into one plan)
 - `J.svg`: In sync (two chasing arrows with a live pulse)
 - `logo-alternatives.png`: all five side by side; `alt.py` regenerates them
+
+## Product-based ideas (`more/`)
+- `K.svg`: Countdown (receiving window running down to the cutoff)
+- `L.svg`: Shared view (two companies overlapping on one booking)
+- `M.svg`: Wake check (check mark ending in a ship's bow; "efficio" is Latin for "I accomplish")
+- `N.svg`: Porthole (a ship's window onto the terminal)
+- `P.svg`: Route e (a lowercase e drawn as one shipping route)
+- `logo-more.png`: all five side by side; `alt2.py` regenerates them
