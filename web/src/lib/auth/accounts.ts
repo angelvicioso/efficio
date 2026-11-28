@@ -24,6 +24,8 @@ export interface Organization {
   carrierCode: string | null;
   domains: string[];
   createdAt: string;
+  /** Set while the company is paused (D-041): its people can't sign in, its bookings aren't checked. */
+  deactivatedAt: string | null;
 }
 
 export interface User {
@@ -71,6 +73,7 @@ export const LOCKOUT_MINUTES = 60;
 export type LoginResult =
   | { ok: true; user: User }
   | { ok: false; reason: "invalid" }
+  | { ok: false; reason: "deactivated" }
   | { ok: false; reason: "locked"; lockedUntil: string };
 
 /** Free email providers can't identify a company, so they can't be organization domains. */
@@ -153,6 +156,9 @@ function toInvite(r: InviteRow): Invite {
     createdAt: r.created_at,
   };
 }
+
+/** SQL: user u isn't in a deactivated company (D-041). */
+const ORG_ACTIVE = "NOT EXISTS (SELECT 1 FROM organizations xo WHERE xo.id = u.org_id AND xo.deactivated_at IS NOT NULL)";
 
 export class AccountService {
   constructor(
@@ -258,13 +264,47 @@ export class AccountService {
     return rows.map((r) => ({ ...this.toOrg(r), userCount: r.user_count, bookingCount: r.booking_count }));
   }
 
+  // ---------- Deactivating and deleting (D-041, super admins only) ----------
+
+  /** Super admins belong to no company, but an org holding one must never be paused or deleted. */
+  private refuseIfHoldsSuperAdmin(orgId: number) {
+    if (this.db.prepare("SELECT 1 FROM users WHERE org_id = ? AND is_super_admin = 1").get(orgId)) {
+      throw new AccountError("This organization has a super admin in it, so it can't be deactivated or deleted.");
+    }
+  }
+
+  /** Pause or resume a company. Pausing signs its people out; nothing is deleted. */
+  setOrganizationActive(orgId: number, active: boolean): void {
+    const org = this.getOrganization(orgId);
+    if (!org) throw new AccountError("Organization not found.");
+    if (!active) this.refuseIfHoldsSuperAdmin(orgId);
+    this.db.prepare("UPDATE organizations SET deactivated_at = ? WHERE id = ?").run(active ? null : this.iso(), orgId);
+    if (!active) this.db.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE org_id = ?)").run(orgId);
+  }
+
+  /**
+   * Deletes a company and everything that is only its own (users, invites, rates, email history,
+   * its links to bookings). Callers make a safety copy first and remove bookings nobody follows.
+   * The typed name must match, so a slip of the mouse can't delete a customer.
+   */
+  deleteOrganization(orgId: number, typedName: string): Organization {
+    const org = this.getOrganization(orgId);
+    if (!org) throw new AccountError("Organization not found.");
+    if (typedName.trim().toLowerCase() !== org.name.trim().toLowerCase()) {
+      throw new AccountError(`Type the organization's name exactly (${org.name}) to delete it.`);
+    }
+    this.refuseIfHoldsSuperAdmin(orgId);
+    this.db.prepare("DELETE FROM organizations WHERE id = ?").run(orgId);
+    return org;
+  }
+
   private toOrg(r: OrgRow): Organization {
     const domains = (
       this.db.prepare("SELECT domain FROM organization_domains WHERE org_id = ? ORDER BY domain").all(r.id) as {
         domain: string;
       }[]
     ).map((d) => d.domain);
-    return { id: r.id, name: r.name, slug: r.slug, type: r.type, carrierCode: r.carrier_code, domains, createdAt: r.created_at };
+    return { id: r.id, name: r.name, slug: r.slug, type: r.type, carrierCode: r.carrier_code, domains, createdAt: r.created_at, deactivatedAt: r.deactivated_at ?? null };
   }
 
   // ---------- Users ----------
@@ -383,7 +423,10 @@ export class AccountService {
   /** A usable (unused, unexpired) invite for this token, or null. */
   findInvite(token: string): Invite | null {
     const r = this.db
-      .prepare("SELECT * FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
+      .prepare(
+        `SELECT * FROM invites i WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?
+         AND NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = i.org_id AND o.deactivated_at IS NOT NULL)`,
+      )
       .get(hashToken(token), this.iso()) as InviteRow | undefined;
     return r ? toInvite(r) : null;
   }
@@ -445,6 +488,7 @@ export class AccountService {
   requestPasswordReset(emailInput: string): { user: User; token: string } | null {
     const r = this.db.prepare("SELECT * FROM users WHERE email = ?").get(normalizeEmail(emailInput)) as UserRow | undefined;
     if (!r || r.disabled_at) return null;
+    if (r.org_id !== null && this.getOrganization(r.org_id)?.deactivatedAt) return null;
     const recent = this.db
       .prepare("SELECT COUNT(*) AS n FROM password_resets WHERE user_id = ? AND created_by IS NULL AND created_at > ?")
       .get(r.id, this.iso(-60 * 60 * 1000)) as { n: number };
@@ -462,7 +506,7 @@ export class AccountService {
   /** Active people at a company who want alert emails. */
   alertRecipients(orgId: number): User[] {
     return (
-      this.db.prepare("SELECT * FROM users WHERE org_id = ? AND disabled_at IS NULL AND email_alerts = 1 ORDER BY id").all(orgId) as unknown as UserRow[]
+      this.db.prepare(`SELECT * FROM users u WHERE org_id = ? AND disabled_at IS NULL AND email_alerts = 1 AND ${ORG_ACTIVE} ORDER BY id`).all(orgId) as unknown as UserRow[]
     ).map(toUser);
   }
 
@@ -504,6 +548,7 @@ export class AccountService {
     const passwordOk = await verifyPassword(password, r?.password_hash ?? DUMMY_HASH);
     if (r && passwordOk && !r.disabled_at) {
       this.db.prepare("DELETE FROM login_attempts WHERE email = ?").run(email);
+      if (r.org_id !== null && this.getOrganization(r.org_id)?.deactivatedAt) return { ok: false, reason: "deactivated" };
       return { ok: true, user: toUser(r) };
     }
     return this.recordFailure(email);
@@ -552,7 +597,7 @@ export class AccountService {
     const r = this.db
       .prepare(
         `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL`,
+         WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL AND ${ORG_ACTIVE}`,
       )
       .get(hashToken(token), this.iso()) as UserRow | undefined;
     return r ? toUser(r) : null;
@@ -570,6 +615,7 @@ interface OrgRow {
   type: OrgType;
   carrier_code: string | null;
   created_at: string;
+  deactivated_at: string | null;
 }
 
 // A valid scrypt hash of a random password, used only to equalize login timing.

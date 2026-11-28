@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { AccountError, ORG_TYPES, type OrgType } from "@/lib/auth/accounts";
 import { baseUrl, requireSuperAdmin } from "@/lib/auth/session";
-import { accountService, mailService } from "@/lib/service";
+import { accountService, bookingService, mailService } from "@/lib/service";
+import { getDb, safetyCopy } from "@/lib/db";
 import { INVITE_DAYS, RESET_HOURS } from "@/lib/auth/accounts";
 import { inviteEmail, passwordResetEmail } from "@/lib/email/templates";
 import { emailNote } from "@/lib/email/note";
@@ -139,3 +140,46 @@ export async function resetSuperAdminPasswordAction(_prev: FormState, formData: 
 }
 
 /** Turn alerts on/off is per person (account page); admins view sent emails on /admin/emails. */
+
+// ---------- Deactivate / delete an organization (D-041) ----------
+
+function orgFrom(formData: FormData) {
+  const org = accountService().getOrganizationBySlug(String(formData.get("org") ?? ""));
+  if (!org) throw new AccountError("Organization not found.");
+  return org;
+}
+
+export async function setOrganizationActiveAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireSuperAdmin();
+  const active = formData.get("active") === "yes";
+  try {
+    const org = orgFrom(formData);
+    accountService().setOrganizationActive(org.id, active);
+    console.log(`[admin] organization ${org.slug} ${active ? "reactivated" : "deactivated"}`);
+    revalidatePath("/", "layout");
+    return { message: active ? `${org.name} is active again. Its people can sign in and its bookings are checked again.` : `${org.name} is deactivated. Its people were signed out.` };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function deleteOrganizationAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  await requireSuperAdmin();
+  let name: string;
+  try {
+    const org = orgFrom(formData);
+    if (String(formData.get("confirmName") ?? "").trim().toLowerCase() !== org.name.trim().toLowerCase()) {
+      return { error: `Type the organization's name exactly (${org.name}) to delete it.` };
+    }
+    // A copy of everything first: there's no undo in the app.
+    const copy = safetyCopy(getDb(), `delete-${org.slug}`);
+    accountService().deleteOrganization(org.id, String(formData.get("confirmName") ?? ""));
+    const gone = bookingService().deleteAllUnfollowed();
+    console.log(`[admin] organization ${org.slug} deleted; ${gone} unfollowed bookings removed; safety copy ${copy ?? "none"}`);
+    name = org.name;
+  } catch (e) {
+    return fail(e);
+  }
+  revalidatePath("/", "layout");
+  redirect(`/admin?deleted=${encodeURIComponent(name)}`);
+}

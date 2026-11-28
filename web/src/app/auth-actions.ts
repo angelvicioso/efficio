@@ -22,6 +22,9 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
         error: `Too many failed sign-in attempts. Try again after ${formatTime(result.lockedUntil)} (Houston time), or ask your company's Efficio admin to unlock your account.`,
       };
     }
+    if (result.reason === "deactivated") {
+      return { error: "Your company's Efficio account is deactivated. Contact the Efficio team to turn it back on." };
+    }
     return { error: `That email and password don't match an active account. After ${MAX_FAILED_LOGINS} failed attempts, sign-in is locked for an hour.` };
   }
   await startSession(result.user.id);

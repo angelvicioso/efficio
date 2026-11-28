@@ -20,6 +20,12 @@ export default async function OrgLayout({
           <Link href="/admin">Back to all organizations</Link>
         </div>
       )}
+      {org.deactivatedAt && (
+        <div className="callout" role="status">
+          <strong>{org.name} is deactivated.</strong> Its people can’t sign in and its bookings aren’t being checked.{" "}
+          <Link href={`/o/${org.slug}/team`}>Reactivate or delete</Link>
+        </div>
+      )}
       <div className="org-header">
         <div>
           <div className="muted small">

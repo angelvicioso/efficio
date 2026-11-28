@@ -336,8 +336,9 @@ export class BookingService {
         `SELECT b.id,
            (SELECT s.data FROM snapshots s WHERE s.booking_id = b.id AND s.data IS NOT NULL ORDER BY s.id DESC LIMIT 1) AS data
          FROM bookings b
-         WHERE EXISTS (SELECT 1 FROM booking_parties p WHERE p.booking_id = b.id)
-            OR EXISTS (SELECT 1 FROM organizations o WHERE o.carrier_code = b.carrier_code)`,
+         WHERE EXISTS (SELECT 1 FROM booking_parties p JOIN organizations po ON po.id = p.org_id
+                       WHERE p.booking_id = b.id AND po.deactivated_at IS NULL)
+            OR EXISTS (SELECT 1 FROM organizations o WHERE o.carrier_code = b.carrier_code AND o.deactivated_at IS NULL)`,
       )
       .all() as { id: number; data: string | null }[];
     let refreshed = 0;
@@ -423,14 +424,14 @@ export class BookingService {
   }
 
   /** Removes every booking nobody follows any more (e.g. after removing sample data). */
-  deleteAllUnfollowed(): void {
-    this.db
+  deleteAllUnfollowed(): number {
+    return Number(this.db
       .prepare(
         `DELETE FROM bookings
          WHERE NOT EXISTS (SELECT 1 FROM booking_parties p WHERE p.booking_id = bookings.id)
            AND NOT EXISTS (SELECT 1 FROM organizations o WHERE o.carrier_code = bookings.carrier_code)`,
       )
-      .run();
+      .run().changes);
   }
 
   private deleteIfUnfollowed(id: number): void {

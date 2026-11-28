@@ -1,4 +1,6 @@
 import { canManageOrgSettings } from "@/lib/auth/permissions";
+import type { Organization } from "@/lib/auth/accounts";
+import { deleteOrganizationAction, setOrganizationActiveAction } from "../../../admin/actions";
 import { requireTeamManager } from "@/lib/auth/session";
 import { formatHouston, formatTime } from "@/lib/format";
 import { accountService } from "@/lib/service";
@@ -180,6 +182,54 @@ export default async function TeamPage({ params }: { params: Promise<{ org: stri
           <p className="muted small">Contact Efficio to change your company’s domains.</p>
         )}
       </section>
+
+      {isSuper && <OrganizationLifecycle org={org} />}
     </>
+  );
+}
+
+/** Super admins only (D-041): pause a company, or delete it for good. */
+function OrganizationLifecycle({ org }: { org: Organization }) {
+  return (
+    <details className="card danger-zone">
+      <summary>{org.deactivatedAt ? "Reactivate or delete this organization" : "Deactivate or delete this organization"}</summary>
+      {org.deactivatedAt ? (
+        <>
+          <h3>Reactivate</h3>
+          <p className="small">
+            Deactivated {formatHouston(org.deactivatedAt)}. Reactivating lets its people sign in again and restarts checks on its bookings.
+          </p>
+          <ActionForm action={setOrganizationActiveAction} submitLabel="Reactivate" variant="secondary">
+            <input type="hidden" name="org" value={org.slug} />
+            <input type="hidden" name="active" value="yes" />
+          </ActionForm>
+        </>
+      ) : (
+        <>
+          <h3>Deactivate</h3>
+          <p className="small">
+            Signs everyone at {org.name} out and stops them signing in. Efficio stops checking bookings only they follow, and stops
+            emailing them. Nothing is deleted: you can reactivate any time.
+          </p>
+          <ActionForm action={setOrganizationActiveAction} submitLabel="Deactivate" variant="secondary">
+            <input type="hidden" name="org" value={org.slug} />
+            <input type="hidden" name="active" value="no" />
+          </ActionForm>
+        </>
+      )}
+      <h3>Delete for good</h3>
+      <p className="small">
+        Deletes {org.name}, its people, invites, rates and email history, and its link to every booking. Bookings nobody else
+        follows are deleted too; other companies keep theirs. There’s no undo in the app: Efficio saves a copy of the database
+        on the server first.
+      </p>
+      <ActionForm action={deleteOrganizationAction} submitLabel="Delete organization" variant="danger" className="stack">
+        <input type="hidden" name="org" value={org.slug} />
+        <label>
+          Type <strong>{org.name}</strong> to confirm
+          <input name="confirmName" autoComplete="off" required />
+        </label>
+      </ActionForm>
+    </details>
   );
 }

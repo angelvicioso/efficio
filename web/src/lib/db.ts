@@ -6,7 +6,7 @@ import path from "node:path";
  * SQLite via Node's built-in driver: no native build step, one file on disk.
  * Fine for a single-server POC; swap for Postgres when we have real users.
  */
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 /**
  * Shared bookings (P-001, D-015): one record per real booking (carrier + number).
@@ -129,6 +129,8 @@ const MIGRATIONS: Record<number, string> = {
       PRIMARY KEY (org_id, rate_key)
     );
   `,
+  // Pausing a company without deleting it (D-041).
+  9: `ALTER TABLE organizations ADD COLUMN deactivated_at TEXT;`,
   // Parties see readings by id, not timestamp (timestamps can tie within a millisecond).
   7: `
     ALTER TABLE booking_parties ADD COLUMN since_snapshot INTEGER NOT NULL DEFAULT 0;
@@ -146,7 +148,8 @@ const SCHEMA = `
     slug TEXT NOT NULL UNIQUE,
     type TEXT NOT NULL,
     carrier_code TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    deactivated_at TEXT
   );
   CREATE UNIQUE INDEX organizations_carrier ON organizations(carrier_code) WHERE carrier_code IS NOT NULL;
   CREATE TABLE organization_domains (
@@ -228,6 +231,19 @@ export function openDb(file: string): DatabaseSync {
     throw new Error(`Database ${file} has schema version ${version}, newer than this app (${SCHEMA_VERSION}).`);
   }
   return conn;
+}
+
+/**
+ * A copy of the whole database next to its file, e.g. efficio.db.before-delete-acme-2026-11-28T15-00-00Z.
+ * Returns the copy's path, or null for in-memory databases.
+ */
+export function safetyCopy(conn: DatabaseSync, label: string): string | null {
+  const row = conn.prepare("PRAGMA database_list").all().find((d) => (d as { name: string }).name === "main") as { file: string } | undefined;
+  if (!row?.file) return null;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").replace(/-\d{3}Z$/, "Z");
+  const copy = `${row.file}.before-${label.replace(/[^a-z0-9-]/gi, "-")}-${stamp}`;
+  conn.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+  return copy;
 }
 
 export function getDb(): DatabaseSync {

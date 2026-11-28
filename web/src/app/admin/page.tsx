@@ -23,9 +23,9 @@ import { dataSourceSetting, getPortAdapter } from "@/lib/ports";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminPage({ searchParams }: { searchParams: Promise<{ sampleRemoved?: string }> }) {
+export default async function AdminPage({ searchParams }: { searchParams: Promise<{ sampleRemoved?: string; deleted?: string }> }) {
   const me = await requireSuperAdmin();
-  const { sampleRemoved } = await searchParams;
+  const { sampleRemoved, deleted } = await searchParams;
   const accounts = accountService();
   const orgs = accounts.listOrganizations();
   const superAdmins = accounts.listSuperAdmins();
@@ -33,6 +33,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 
   return (
     <>
+      {deleted && (
+        <p className="callout" role="status">
+          {deleted} was deleted. A copy of the database from just before is saved on the server.
+        </p>
+      )}
       {sampleRemoved !== undefined && (
         <p className="callout" role="status">
           {Number(sampleRemoved) > 0 ? "Sample data removed: the sample companies and their bookings are gone." : "There was no sample data to remove."}
@@ -67,6 +72,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                     <Link href={`/o/${o.slug}`} className="booking-link">
                       {o.name}
                     </Link>
+                    {o.deactivatedAt && (
+                      <div>
+                        <span className="badge badge-not-on-file">Deactivated</span>
+                      </div>
+                    )}
                   </td>
                   <td>
                     {ORG_TYPES[o.type]}
