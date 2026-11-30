@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireOrgAccess } from "@/lib/auth/session";
-import { bookingService, ratesService } from "@/lib/service";
+import { bookingService, exceptionSettingsService, ratesService } from "@/lib/service";
 import { bookingExposure, totalExposure } from "@/lib/domain/exposure";
 import { money } from "@/lib/domain/rates";
 import { cargoCutoff, receivingStatus } from "@/lib/domain/status";
@@ -46,9 +46,9 @@ export default async function OrgBookingsPage({
   const isCarrier = org.type === "ocean_carrier";
   // Money at risk is the exporter's side (S-060); carriers don't see it.
   const rates = isCarrier ? null : ratesService().forOrg(org.id);
-  const exOpts = rates ? { detentionFreeDays: rates.detentionFreeDays } : {};
+  const exOpts = exceptionSettingsService().forOrg(org.id);
   const now = new Date();
-  const bookings = sortBookings(filterBookings(all, filters, now, exOpts), sort.key, sort.dir);
+  const bookings = sortBookings(filterBookings(all, filters, now, exOpts), sort.key, sort.dir, now, exOpts);
   const filtered = isFiltered(filters);
   const header = (key: SortKey, label: string, numeric = false) => (
     <SortHeader key={key} org={org.slug} column={key} label={label} active={sort.key === key} dir={sort.dir} numeric={numeric} filters={filters} />
@@ -83,7 +83,7 @@ export default async function OrgBookingsPage({
         </p>
       )}
 
-      {all.length > 0 && <AttentionPanel org={org.slug} summary={exceptionSummary(all, now, exOpts)} active={filters.exception} money={rates ? totalExposure(all, rates, now) : null} />}
+      {all.length > 0 && <AttentionPanel org={org.slug} summary={exceptionSummary(all, now, exOpts)} active={filters.exception} money={rates ? totalExposure(all, rates, now, exOpts) : null} ex={exOpts} />}
 
       {all.length > 0 && (
         <FilterBar
@@ -150,7 +150,7 @@ export default async function OrgBookingsPage({
                   const notYet = p ? remainingToPickUp(p) : 0;
                   const exceptions = bookingExceptions(b, now, exOpts);
                   const severity = worstSeverity(exceptions);
-                  const exposure = rates ? bookingExposure(b, rates, now) : null;
+                  const exposure = rates ? bookingExposure(b, rates, now, exOpts) : null;
                   return (
                     <tr key={b.id} className={severity ? `row-${severity}` : undefined}>
                       <td className="attention-cell">

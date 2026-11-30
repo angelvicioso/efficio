@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { NavMenu } from "../../NavMenu";
 import { ORG_TYPES } from "@/lib/auth/accounts";
 import { canManageTeam } from "@/lib/auth/permissions";
 import { requireOrgAccess } from "@/lib/auth/session";
@@ -38,7 +39,10 @@ export default async function OrgLayout({
           <Link href={`/o/${org.slug}`}>Bookings</Link>
           <Link href={`/o/${org.slug}/vessels`}>Vessels</Link>
           {org.type !== "ocean_carrier" && <Link href={`/o/${org.slug}/carriers`}>Carriers</Link>}
-          {org.type !== "ocean_carrier" && <Link href={`/o/${org.slug}/rates`}>Rates</Link>}
+          <NavMenu label="Preferences">
+              <Link href={`/o/${org.slug}/preferences/exceptions`}>Exceptions</Link>
+              {org.type !== "ocean_carrier" && <Link href={`/o/${org.slug}/preferences/rates`}>Rates</Link>}
+          </NavMenu>
           {canManageTeam(user, org) && <Link href={`/o/${org.slug}/team`}>Team</Link>}
         </nav>
       </div>

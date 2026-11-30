@@ -6,7 +6,10 @@ import { AccountError, type OrgRole } from "@/lib/auth/accounts";
 import { canManageOrgSettings } from "@/lib/auth/permissions";
 import { baseUrl, requireOrgAccess, requireTeamManager } from "@/lib/auth/session";
 import { BookingError, type BatchResult } from "@/lib/bookings";
-import { accountService, bookingService, mailService, ratesService } from "@/lib/service";
+import { accountService, bookingService, exceptionSettingsService, mailService, ratesService } from "@/lib/service";
+import { EXCEPTION_NUMBER_KEYS, MAX_HOURS, type ExceptionNumberKey } from "@/lib/exceptionSettingsService";
+import { EXCEPTION_KINDS } from "@/lib/domain/exceptions";
+import { EXCEPTION_NUMBER_LABELS } from "@/lib/domain/exceptionPreferences";
 import { DEFAULT_RATES, RATE_KEYS } from "@/lib/domain/rates";
 import { INVITE_DAYS, RESET_HOURS } from "@/lib/auth/accounts";
 import { inviteEmail, passwordResetEmail } from "@/lib/email/templates";
@@ -256,4 +259,28 @@ export async function saveRatesAction(_prev: FormState, formData: FormData): Pro
   revalidatePath(`/o/${org.slug}`, "layout");
   if (errors.length) return { error: `Some rates weren’t saved. ${errors.join(" ")}` };
   return { message: "Rates saved. Money at risk now uses them." };
+}
+
+// ---------- Exception preferences (S-063) ----------
+
+/** Saves when each exception shows, and which are on. Org admins and super admins. */
+export async function saveExceptionSettingsAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const { user, org } = await requireTeamManager(slugOf(formData));
+  const numbers: Partial<Record<ExceptionNumberKey, number | null>> = {};
+  const errors: string[] = [];
+  for (const key of EXCEPTION_NUMBER_KEYS) {
+    const raw = String(formData.get(key) ?? "").trim();
+    if (raw === "") {
+      numbers[key] = null;
+      continue;
+    }
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v < 0 || v > MAX_HOURS) errors.push(`${EXCEPTION_NUMBER_LABELS[key]}: enter hours from 0 to ${MAX_HOURS}.`);
+    else numbers[key] = v;
+  }
+  if (errors.length) return { error: errors.join(" ") };
+  const off = EXCEPTION_KINDS.filter((k) => formData.get(`on:${k}`) !== "yes");
+  exceptionSettingsService().save(org.id, numbers, off, user.id);
+  revalidatePath(`/o/${org.slug}`, "layout");
+  return { message: off.length ? `Saved. ${off.length} exception${off.length === 1 ? " is" : "s are"} turned off.` : "Saved. Your bookings now use these settings." };
 }

@@ -25,7 +25,7 @@ export default async function AccountPage() {
               Alerts are <strong>{user.emailAlerts ? "on" : "off"}</strong>. When on, you get an email when:
             </p>
             <ul>
-              <li>a booking needs attention within 24 hours of its cargo cutoff (empties not picked up, containers not delivered), or missed its cutoff;</li>
+              <li>a booking needs attention close to its cargo cutoff (empties not picked up, containers not delivered), or missed its cutoff. Your company chooses when, under Preferences → Exceptions;</li>
               <li>the terminal changes a booking’s receiving date or cutoffs;</li>
               <li>and a summary each morning (7 AM Houston time) when anything needs attention.</li>
             </ul>

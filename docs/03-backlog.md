@@ -56,6 +56,7 @@ Stories are **Draft** until their blocking questions are answered and acceptance
 | S-060 | **Money at risk**: estimate what at-risk bookings could cost: charges already adding up (carrier detention past free days; chassis days once a rate is set; export storage on rolled containers) and what missing the sailing would add (more detention, more chassis days, export storage, rehandling, reefer power, exam move, weighing, own penalty). Totals on the bookings page, per-booking amounts, a line-by-line card on the booking page, and a total in the morning email. Each company can set its own rates. | Carrier contracts (Q-041) | **Built** (D-040) |
 | S-061 | As a **super admin**, I want to **deactivate or delete an organization**, so paused customers lose access without losing data, and test or departed companies can be removed cleanly. | — | **Built** (D-041) |
 | S-062 | As an **exporter**, I want to **track bookings at the Port of Baltimore** (Seagirt, Dundalk) alongside Port Houston. Needs: a port per booking, per-port terminals and rates (Baltimore's tariff), port-neutral wording, and a Baltimore data adapter. | Q-044 (data access) | Proposed |
+| S-063 | As an **org admin**, I want to **set when each exception shows** (hours before the cutoff, thresholds, on/off), so my team sees risk on our own timeline. | — | **Built** (D-042) |
 
 ### E-04 · Multi-party collaboration (P-001)
 | ID | Story | Blocked by | Status |

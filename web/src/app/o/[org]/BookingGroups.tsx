@@ -10,7 +10,7 @@ import { AccessBadge } from "../../AccessBadge";
 import { StatusBadge } from "../../StatusBadge";
 import { CarrierTrackingLink } from "../../CarrierTrackingLink";
 import { ExceptionList } from "../../ExceptionList";
-import { bookingExceptions, worstSeverity } from "@/lib/domain/exceptions";
+import { bookingExceptions, worstSeverity, type ExceptionOptions } from "@/lib/domain/exceptions";
 
 /** Shared pieces of the Vessels and Carriers views: group header, bookings, containers. */
 
@@ -77,8 +77,8 @@ export function BarLegend() {
 }
 
 /** Group header line: N bookings, container counts, next cutoff. */
-export function GroupStats({ g }: { g: GroupSummary }) {
-  const flagged = g.bookings.map((b) => worstSeverity(bookingExceptions(b))).filter(Boolean);
+export function GroupStats({ g, ex = {} }: { g: GroupSummary; ex?: ExceptionOptions }) {
+  const flagged = g.bookings.map((b) => worstSeverity(bookingExceptions(b, new Date(), ex))).filter(Boolean);
   const critical = flagged.includes("critical");
   return (
     <div className="group-stats">
@@ -106,8 +106,11 @@ export function BookingList({
   org,
   bookings,
   show,
+  ex = {},
 }: {
   org: string;
+  /** This company's exception preferences (S-063). */
+  ex?: ExceptionOptions;
   bookings: TrackedBooking[];
   /** The view's grouping is already known, so show the other dimension on each line. */
   show: "carrier" | "vessel";
@@ -117,7 +120,8 @@ export function BookingList({
       {bookings.map((b) => {
         const snap = b.latest?.data ?? null;
         const p = containerProgress(snap);
-        const sev = worstSeverity(bookingExceptions(b));
+        const exceptions = bookingExceptions(b, new Date(), ex);
+        const sev = worstSeverity(exceptions);
         return (
           <details key={b.id} className={`booking-item${sev ? ` item-${sev}` : ""}`}>
             <summary>
@@ -139,7 +143,7 @@ export function BookingList({
               </span>
             </summary>
             <div className="booking-detail">
-              <ExceptionList items={bookingExceptions(b)} />
+              <ExceptionList items={exceptions} />
               <div className="bd-top">
                 <AccessBadge access={b.access} />
                 <span className="small muted">

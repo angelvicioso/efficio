@@ -1,5 +1,5 @@
 import type { TrackedBooking } from "@/lib/bookings";
-import { bookingExceptions } from "./exceptions";
+import { bookingExceptions, type ExceptionOptions } from "./exceptions";
 import { money, type Rates } from "./rates";
 import type { Container } from "./types";
 
@@ -37,7 +37,7 @@ export function detentionFor(daysHeld: number, r: Rates): number {
 /** 53' containers have their own export storage rate. */
 const is53 = (c: Container) => /^5/.test(c.sizeType) || /53/.test(c.sizeType);
 
-export function bookingExposure(b: TrackedBooking, rates: Rates, now: Date = new Date()): Exposure {
+export function bookingExposure(b: TrackedBooking, rates: Rates, now: Date = new Date(), ex: ExceptionOptions = {}): Exposure {
   const lines: ExposureLine[] = [];
   const snap = b.latest?.data;
   if (!snap?.onFile) return { accrued: 0, atRisk: 0, lines };
@@ -96,7 +96,7 @@ export function bookingExposure(b: TrackedBooking, rates: Rates, now: Date = new
   }
 
   // --- At risk: what missing this sailing adds, only when a critical exception says it might happen ---
-  const critical = bookingExceptions(b, now, { detentionFreeDays: rates.detentionFreeDays }).filter((e) => e.severity === "critical");
+  const critical = bookingExceptions(b, now, { ...ex, detentionFreeDays: rates.detentionFreeDays }).filter((e) => e.severity === "critical");
   if (critical.length) {
     const nextDays = rates.nextSailingDays;
     const notLoaded = containers.filter((c) => c.stage !== "LOADED_ON_VESSEL");
@@ -150,12 +150,12 @@ export function bookingExposure(b: TrackedBooking, rates: Rates, now: Date = new
   return { accrued: sum("accrued"), atRisk: sum("atRisk"), lines };
 }
 
-export function totalExposure(bookings: TrackedBooking[], rates: Rates, now: Date = new Date()): { accrued: number; atRisk: number; bookings: number } {
+export function totalExposure(bookings: TrackedBooking[], rates: Rates, now: Date = new Date(), ex: ExceptionOptions = {}): { accrued: number; atRisk: number; bookings: number } {
   let accrued = 0;
   let atRisk = 0;
   let n = 0;
   for (const b of bookings) {
-    const e = bookingExposure(b, rates, now);
+    const e = bookingExposure(b, rates, now, ex);
     accrued += e.accrued;
     atRisk += e.atRisk;
     if (e.accrued || e.atRisk) n++;

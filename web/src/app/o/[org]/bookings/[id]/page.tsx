@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireOrgAccess } from "@/lib/auth/session";
-import { bookingService, ratesService } from "@/lib/service";
+import { bookingService, exceptionSettingsService, ratesService } from "@/lib/service";
 import { bookingExposure } from "@/lib/domain/exposure";
 import { money } from "@/lib/domain/rates";
 import { receivingStatus } from "@/lib/domain/status";
@@ -36,7 +36,8 @@ export default async function BookingPage({ params }: { params: Promise<{ org: s
   const isCarrier = booking.access.via === "carrier";
   const status = snap ? receivingStatus(snap) : null;
   const rates = org.type === "ocean_carrier" ? null : ratesService().forOrg(org.id);
-  const exposure = rates ? bookingExposure(booking, rates) : null;
+  const exOpts = exceptionSettingsService().forOrg(org.id);
+  const exposure = rates ? bookingExposure(booking, rates, new Date(), exOpts) : null;
 
   return (
     <>
@@ -69,7 +70,7 @@ export default async function BookingPage({ params }: { params: Promise<{ org: s
       </section>
 
       {(() => {
-        const ex = bookingExceptions(booking, new Date(), rates ? { detentionFreeDays: rates.detentionFreeDays } : {});
+        const ex = bookingExceptions(booking, new Date(), exOpts);
         const sev = worstSeverity(ex);
         return sev ? (
           <section className={`card attention-box attention-box-${sev}`} aria-label="Needs attention">
@@ -111,7 +112,7 @@ export default async function BookingPage({ params }: { params: Promise<{ org: s
             </tbody>
           </table>
           <p className="muted small">
-            Estimates from <Link href={`/o/${org.slug}/rates`}>your rates</Link> (Port Houston Tariff 14 and carrier defaults). Your
+            Estimates from <Link href={`/o/${org.slug}/preferences/rates`}>your rates</Link> (Port Houston Tariff 14 and carrier defaults). Your
             invoices are what count.
             {rates?.chassisPerDay === 0 && " Chassis isn’t counted yet: add your chassis rate on the Rates page."}
           </p>

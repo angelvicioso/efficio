@@ -165,8 +165,8 @@ h3 { font-size: 0.95rem; margin: 1.25rem 0 0.5rem; }
 .admin-banner a { color: inherit; }
 .org-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; padding-bottom: 0.75rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--border); }
 .org-name { font-weight: 700; font-size: 1.1rem; }
-.org-nav { display: flex; gap: 1rem; }
-.org-nav a { font-weight: 600; text-decoration: none; }
+.org-nav { display: flex; gap: 0.4rem 1rem; flex-wrap: wrap; align-items: baseline; }
+.org-nav a, .nav-menu > summary { font-weight: 600; text-decoration: none; }
 .org-nav a:hover { text-decoration: underline; }
 
 /* ---------- Shared bookings ---------- */
@@ -401,3 +401,27 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; 
 .money-table td.num, .rates-table td.num { white-space: nowrap; text-align: right; vertical-align: top; }
 .rate-input { width: 8rem; text-align: right; }
 .rates-table th { font-weight: 600; }
+
+/* Preferences menu (S-063) */
+.nav-menu { position: relative; }
+.nav-menu > summary { cursor: pointer; color: var(--accent); list-style: none; }
+.nav-menu > summary::-webkit-details-marker { display: none; }
+.nav-menu > summary::after { content: " ▾"; font-size: 0.8em; }
+.nav-menu-list {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 160px; display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: 0.3rem;
+}
+.nav-menu-list a { padding: 0.45rem 0.7rem; border-radius: 6px; text-decoration: none; }
+.nav-menu-list a:hover, .nav-menu-list a:focus-visible { background: var(--blue-bg); }
+
+/* Exception preferences */
+.pref-table th { font-weight: normal; text-align: left; padding: 0.7rem 0.5rem; }
+.pref-table td.pref-toggle { width: 4.5rem; vertical-align: top; padding-top: 0.75rem; }
+.pref-name { font-weight: 700; }
+.pref-name.sev-critical::before { content: "● "; color: var(--red-fg); }
+.pref-name.sev-warning::before { content: "▲ "; color: var(--amber-fg); }
+.pref-rule { margin-top: 0.3rem; line-height: 2; }
+.pref-hours { width: 4.2rem; text-align: right; padding: 0.25rem 0.4rem; display: inline-block; flex: none; }
+.pref-off .pref-name, .pref-off .pref-rule { opacity: 0.5; }
+.switch { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; cursor: pointer; }
+.switch input { flex: none; width: 1.1rem; height: 1.1rem; }

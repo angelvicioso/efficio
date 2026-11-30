@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { EXCEPTION_LABELS, type ExceptionKind } from "@/lib/domain/exceptions";
+import { EXCEPTION_LABELS, exceptionExplain, type ExceptionKind, type ExceptionOptions } from "@/lib/domain/exceptions";
 import { money } from "@/lib/domain/rates";
 
 type Money = { accrued: number; atRisk: number; bookings: number } | null;
@@ -20,19 +20,21 @@ function MoneyLine({ org, m }: { org: string; m: Money }) {
         </span>
       )}
       <span className="small muted">
-        across {m.bookings} booking{m.bookings === 1 ? "" : "s"} · estimates from <Link href={`/o/${org}/rates`}>your rates</Link>
+        across {m.bookings} booking{m.bookings === 1 ? "" : "s"} · estimates from <Link href={`/o/${org}/preferences/rates`}>your rates</Link>
       </span>
     </div>
   );
 }
 
 /** "Needs attention" summary at the top of the bookings page (S-049). */
-export function AttentionPanel({ org, summary, active, money: m = null }: { org: string; summary: { kind: ExceptionKind; count: number }[]; active: string; money?: Money }) {
+export function AttentionPanel({ org, summary, active, money: m = null, ex = {} }: { org: string; summary: { kind: ExceptionKind; count: number }[]; active: string; money?: Money; ex?: ExceptionOptions }) {
   if (summary.length === 0) {
     return (
       <section className="attention-panel attention-clear" aria-label="Needs attention">
         <strong>✓ Nothing needs attention.</strong>{" "}
-        <span className="small">No cargo cutoffs within 24 hours with containers outstanding, and no missed cutoffs.</span>
+        <span className="small">
+          None of your exceptions apply right now. <Link href={`/o/${org}/preferences/exceptions`}>Change when exceptions show</Link>
+        </span>
       </section>
     );
   }
@@ -57,7 +59,7 @@ export function AttentionPanel({ org, summary, active, money: m = null }: { org:
               href={on ? `/o/${org}` : `/o/${org}?exception=${kind}&sort=attention&dir=asc`}
               className={`attention-card attention-${meta.severity}${on ? " attention-on" : ""}`}
               aria-current={on ? "true" : undefined}
-              title={meta.explain}
+              title={exceptionExplain(kind, ex)}
             >
               <span className="attention-count">{count}</span>
               <span className="attention-label">

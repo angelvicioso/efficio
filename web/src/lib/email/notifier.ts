@@ -7,6 +7,7 @@ import { bookingExceptions, type ExceptionKind } from "@/lib/domain/exceptions";
 import { cargoCutoff } from "@/lib/domain/status";
 import { totalExposure } from "@/lib/domain/exposure";
 import { RatesService } from "@/lib/ratesService";
+import { ExceptionSettingsService } from "@/lib/exceptionSettingsService";
 import { CUTOFF_LABELS } from "@/lib/domain/types";
 import type { Mailer } from "./mailer";
 import { dailySummaryEmail, dateChangeEmail, exceptionAlertEmail, type BookingLine } from "./templates";
@@ -77,7 +78,7 @@ export class Notifier {
 
   private async exceptionAlerts(org: Organization, b: TrackedBooking, to: string[]) {
     // Only critical ones alert by email (a hold days ahead is a warning, shown in the app).
-    const current = bookingExceptions(b, this.now()).filter((e) => ALERT_KINDS.includes(e.kind) && e.severity === "critical");
+    const current = bookingExceptions(b, this.now(), new ExceptionSettingsService(this.db).forOrg(org.id)).filter((e) => ALERT_KINDS.includes(e.kind) && e.severity === "critical");
     if (current.length === 0) return;
     const key = cargoCutoff(b.latest!.data!) ?? "none";
     // Record each kind first; only email if at least one is new.
@@ -100,15 +101,16 @@ export class Notifier {
       const recipients = this.accounts.alertRecipients(org.id);
       if (recipients.length === 0) continue;
       const rates = new RatesService(this.db).forOrg(org.id);
+      const ex = new ExceptionSettingsService(this.db).forOrg(org.id);
       const list = this.bookings.list(org);
       const lines: BookingLine[] = list
-        .map((b) => ({ ...this.line(org, b), exceptions: bookingExceptions(b, now, { detentionFreeDays: rates.detentionFreeDays }) }))
+        .map((b) => ({ ...this.line(org, b), exceptions: bookingExceptions(b, now, ex) }))
         .filter((l) => l.exceptions.length > 0)
         .sort((a, b) => Number(b.exceptions.some((e) => e.severity === "critical")) - Number(a.exceptions.some((e) => e.severity === "critical")));
       if (lines.length === 0) continue;
       const date = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "long", month: "short", day: "numeric" }).format(now);
       for (const u of recipients) {
-        await this.mailer.send(dailySummaryEmail({ to: u.email, orgName: org.name, bookings: lines, money: org.type === "ocean_carrier" ? null : totalExposure(list, rates, now), listLink: `${this.baseUrl()}/o/${org.slug}`, date }));
+        await this.mailer.send(dailySummaryEmail({ to: u.email, orgName: org.name, bookings: lines, money: org.type === "ocean_carrier" ? null : totalExposure(list, rates, now, ex), listLink: `${this.baseUrl()}/o/${org.slug}`, date }));
       }
       sent++;
     }

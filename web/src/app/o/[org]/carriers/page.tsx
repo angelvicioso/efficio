@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireOrgAccess } from "@/lib/auth/session";
+import { exceptionSettingsService } from "@/lib/service";
 import { bookingService } from "@/lib/service";
 import { groupByCarrier } from "@/lib/domain/vessels";
 import { carrierName } from "@/lib/domain/carriers";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function CarriersPage({ params }: { params: Promise<{ org: string }> }) {
   const { org: slug } = await params;
   const { org } = await requireOrgAccess(slug);
+  const ex = exceptionSettingsService().forOrg(org.id);
   const carriers = groupByCarrier(bookingService().list(org));
 
   return (
@@ -39,10 +41,10 @@ export default async function CarriersPage({ params }: { params: Promise<{ org: 
                   {c.carrierCode} · {c.vesselCount} vessel{c.vesselCount === 1 ? "" : "s"}
                 </div>
               </div>
-              <GroupStats g={c} />
+              <GroupStats g={c} ex={ex} />
             </div>
           </summary>
-          <BookingList org={org.slug} bookings={c.bookings} show="vessel" />
+          <BookingList org={org.slug} bookings={c.bookings} show="vessel" ex={ex} />
         </details>
       ))}
     </>

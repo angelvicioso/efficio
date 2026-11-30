@@ -2,7 +2,7 @@ import type { TrackedBooking } from "@/lib/bookings";
 import { carrierName } from "./carriers";
 import { containerProgress } from "./containers";
 import { cargoCutoff, receivingStatus, type ReceivingState } from "./status";
-import { attentionRank } from "./exceptions";
+import { attentionRank, type ExceptionOptions } from "./exceptions";
 
 /** Sortable columns on the bookings list. */
 export const SORT_KEYS = ["attention", "booking", "carrier", "status", "opens", "cutoff", "containers", "pickedUp", "atTerminal", "updated"] as const;
@@ -26,12 +26,12 @@ const STATE_RANK: Record<ReceivingState, number> = {
 
 type Value = string | number | null;
 
-function valueOf(b: TrackedBooking, key: SortKey, now: Date): Value {
+function valueOf(b: TrackedBooking, key: SortKey, now: Date, ex: ExceptionOptions): Value {
   const snap = b.latest?.data ?? null;
   const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null);
   switch (key) {
     case "attention":
-      return attentionRank(b, now);
+      return attentionRank(b, now, ex);
     case "booking":
       return b.bookingNumber;
     case "carrier":
@@ -58,11 +58,11 @@ function valueOf(b: TrackedBooking, key: SortKey, now: Date): Value {
 }
 
 /** Sorts a copy. Missing values always go last, whichever the direction; ties keep the original order. */
-export function sortBookings(bookings: TrackedBooking[], key: SortKey | null, dir: SortDir, now: Date = new Date()): TrackedBooking[] {
+export function sortBookings(bookings: TrackedBooking[], key: SortKey | null, dir: SortDir, now: Date = new Date(), ex: ExceptionOptions = {}): TrackedBooking[] {
   if (!key) return bookings;
   const sign = dir === "desc" ? -1 : 1;
   return bookings
-    .map((b, i) => ({ b, i, v: valueOf(b, key, now) }))
+    .map((b, i) => ({ b, i, v: valueOf(b, key, now, ex) }))
     .sort((x, y) => {
       if (x.v === null && y.v === null) return x.i - y.i;
       if (x.v === null) return 1;

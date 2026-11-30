@@ -6,6 +6,7 @@ import { Notifier } from "./email/notifier";
 import { getPortAdapter } from "./ports";
 import { publicBaseUrl } from "./publicUrl";
 import { RatesService } from "./ratesService";
+import { ExceptionSettingsService } from "./exceptionSettingsService";
 
 let bookings: BookingService | null = null;
 let accounts: AccountService | null = null;
@@ -19,6 +20,12 @@ export function ratesService(): RatesService {
 }
 
 /** Public address for links in emails (no request to read it from in background jobs). */
+let exceptionSettings: ExceptionSettingsService | null = null;
+export function exceptionSettingsService(): ExceptionSettingsService {
+  exceptionSettings ??= new ExceptionSettingsService(getDb());
+  return exceptionSettings;
+}
+
 export function linkBase(): string {
   return publicBaseUrl() ?? `http://localhost:${process.env.PORT ?? "3000"}`;
 }

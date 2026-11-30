@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireOrgAccess } from "@/lib/auth/session";
+import { exceptionSettingsService } from "@/lib/service";
 import { bookingService } from "@/lib/service";
 import { groupByVessel } from "@/lib/domain/vessels";
 import { carrierName } from "@/lib/domain/carriers";
@@ -12,6 +13,7 @@ export const dynamic = "force-dynamic";
 export default async function VesselsPage({ params }: { params: Promise<{ org: string }> }) {
   const { org: slug } = await params;
   const { org } = await requireOrgAccess(slug);
+  const ex = exceptionSettingsService().forOrg(org.id);
   const { vessels, unassigned } = groupByVessel(bookingService().list(org));
 
   return (
@@ -45,10 +47,10 @@ export default async function VesselsPage({ params }: { params: Promise<{ org: s
                   Carriers: {[...new Set(v.bookings.map((b) => carrierName(b.carrierCode)))].join(", ")}
                 </div>
               </div>
-              <GroupStats g={v} />
+              <GroupStats g={v} ex={ex} />
             </div>
           </summary>
-          <BookingList org={org.slug} bookings={v.bookings} show="carrier" />
+          <BookingList org={org.slug} bookings={v.bookings} show="carrier" ex={ex} />
         </details>
       ))}
 
@@ -65,7 +67,7 @@ export default async function VesselsPage({ params }: { params: Promise<{ org: s
               </div>
             </div>
           </summary>
-          <BookingList org={org.slug} bookings={unassigned} show="carrier" />
+          <BookingList org={org.slug} bookings={unassigned} show="carrier" ex={ex} />
         </details>
       )}
     </>

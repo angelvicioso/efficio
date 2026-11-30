@@ -6,7 +6,7 @@ import path from "node:path";
  * SQLite via Node's built-in driver: no native build step, one file on disk.
  * Fine for a single-server POC; swap for Postgres when we have real users.
  */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 /**
  * Shared bookings (P-001, D-015): one record per real booking (carrier + number).
@@ -129,6 +129,17 @@ const MIGRATIONS: Record<number, string> = {
       PRIMARY KEY (org_id, rate_key)
     );
   `,
+  // Each company's preferences, e.g. when exceptions start (D-042).
+  10: `
+    CREATE TABLE org_settings (
+      org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      value REAL NOT NULL,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (org_id, key)
+    );
+  `,
   // Pausing a company without deleting it (D-041).
   9: `ALTER TABLE organizations ADD COLUMN deactivated_at TEXT;`,
   // Parties see readings by id, not timestamp (timestamps can tie within a millisecond).
@@ -195,6 +206,14 @@ ${BOOKING_TABLES}${LOGIN_ATTEMPTS_TABLE}${PASSWORD_RESETS_TABLE}${EMAIL_TABLES}
     updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (org_id, rate_key)
+  );
+  CREATE TABLE org_settings (
+    org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value REAL NOT NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (org_id, key)
   );
   CREATE INDEX users_org ON users(org_id);
   CREATE INDEX sessions_user ON sessions(user_id);

@@ -150,3 +150,43 @@ describe("more exceptions (S-051, S-052, S-054, S-056, S-058)", () => {
     expect(kinds(booking({ cutoffInH: 80, booked: 0, etdInH: 96, prevEtdInH: 96 }))).toEqual([]);
   });
 });
+
+describe("company exception preferences (S-063)", () => {
+  const kinds = (b: TrackedBooking, o = {}) => bookingExceptions(b, now, o).map((e) => e.kind);
+
+  it("starts pickup and delivery warnings at each company's own lead time", () => {
+    const b = booking({ cutoffInH: 40, booked: 4, pickedUp: 2, delivered: 1 });
+    expect(kinds(b)).toEqual([]); // default: 24 hours
+    expect(kinds(b, { pickupHours: 48 })).toEqual(["EMPTIES_NOT_PICKED_UP"]);
+    expect(kinds(b, { pickupHours: 48, deliverHours: 72 })).toEqual(["EMPTIES_NOT_PICKED_UP", "NOT_DELIVERED"]);
+    expect(kinds(booking({ cutoffInH: 10, booked: 4, pickedUp: 2 }), { pickupHours: 6, deliverHours: 6 })).toEqual([]);
+  });
+
+  it("uses the company's hours for VGM, holds and storage", () => {
+    const vgm = booking({ cutoffInH: 30, booked: 1, pickedUp: 1, delivered: 1, extras: { 0: { vgmVerifiedAt: null } } });
+    expect(kinds(vgm)).toEqual([]);
+    expect(kinds(vgm, { vgmHours: 36 })).toEqual(["VGM_MISSING"]);
+    const hold = booking({ cutoffInH: 30, booked: 1, pickedUp: 1, delivered: 1, extras: { 0: { holds: ["CUSTOMS"] } } });
+    expect(bookingExceptions(hold, now)[0].severity).toBe("warning");
+    expect(bookingExceptions(hold, now, { holdCriticalHours: 48 })[0].severity).toBe("critical");
+    const storage = booking({ cutoffInH: 100, booked: 1, pickedUp: 1, delivered: 1, extras: { 0: { lastFreeDay: at(30) } } });
+    expect(kinds(storage)).toEqual([]);
+    expect(kinds(storage, { storageHours: 48 })).toEqual(["STORAGE"]);
+  });
+
+  it("ignores small schedule and cutoff moves below the company's threshold", () => {
+    const etd = booking({ cutoffInH: 100, etdInH: 120, prevEtdInH: 117 }); // moved 3h later
+    expect(kinds(etd)).toEqual(["VESSEL_SCHEDULE_CHANGED"]);
+    expect(kinds(etd, { scheduleChangeHours: 6 })).toEqual([]);
+    const cut = booking({ cutoffInH: 100, prevCutoffInH: 102 }); // moved 2h earlier
+    expect(kinds(cut)).toEqual(["CUTOFF_MOVED_EARLIER"]);
+    expect(kinds(cut, { cutoffEarlierHours: 4 })).toEqual([]);
+  });
+
+  it("hides exceptions the company turned off, everywhere they're counted", () => {
+    const b = booking({ cutoffInH: 10, booked: 4, pickedUp: 2, delivered: 1 });
+    expect(kinds(b, { off: ["EMPTIES_NOT_PICKED_UP"] })).toEqual(["NOT_DELIVERED"]);
+    expect(exceptionSummary([b], now, { off: ["EMPTIES_NOT_PICKED_UP", "NOT_DELIVERED"] })).toEqual([]);
+    expect(attentionRank(b, now, { off: ["EMPTIES_NOT_PICKED_UP", "NOT_DELIVERED"] })).toBeGreaterThan(attentionRank(b, now));
+  });
+});
