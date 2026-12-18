@@ -251,6 +251,9 @@ table.containers th, table.containers td { font-size: 0.85rem; padding: 0.45rem 
 .stage-empty-picked-up { background: var(--grey-bg); color: var(--grey-fg); }
 .stage-full-at-terminal { background: var(--blue-bg); color: var(--blue-fg); }
 .stage-loaded-on-vessel { background: var(--green-bg); color: var(--green-fg); }
+.stage-moved { background: var(--amber-bg, #fff4d6); color: var(--amber-fg); }
+tr.moved-row td { opacity: 0.75; }
+tr.moved-row td.mono { text-decoration: line-through; }
 @media (max-width: 760px) {
   .booking-item > summary { grid-template-columns: 1fr auto; }
   .bi-cutoff, .bi-counts { grid-column: 1 / -1; }

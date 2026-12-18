@@ -169,7 +169,8 @@ export function ContainerTable({ snap }: { snap: TrackedBooking["latest"] extend
   const containers = snap?.containers ?? [];
   const p = containerProgress(snap);
   const waiting = p.booked - containers.length;
-  if (containers.length === 0 && waiting <= 0) return <p className="muted small">The terminal hasn’t reported any containers for this booking yet.</p>;
+  const moved = snap?.movedOff ?? [];
+  if (containers.length === 0 && waiting <= 0 && moved.length === 0) return <p className="muted small">The terminal hasn’t reported any containers for this booking yet.</p>;
   return (
     <div className="table-wrap flat">
       <table className="containers">
@@ -200,6 +201,22 @@ export function ContainerTable({ snap }: { snap: TrackedBooking["latest"] extend
               </td>
             </tr>
           ))}
+          {moved.map((c) => (
+            <tr key={`moved-${c.number}`} className="moved-row">
+              <td className="mono">{c.number}</td>
+              <td>{sizeTypeLabel(c.sizeType)}</td>
+              <td>
+                <span className="stage stage-moved">Moved to another booking</span>
+              </td>
+              <td>{formatHoustonShort(c.emptyPickedUpAt)}</td>
+              <td>{formatHoustonShort(c.fullGateInAt)}</td>
+              <td>—</td>
+              <td className="muted small">
+                Picked up under this booking, but the port now has it on a different one
+                {c.seenOnOtherBookingAt ? ` (since ${formatHoustonShort(c.seenOnOtherBookingAt)})` : ""}. Not counted here.
+              </td>
+            </tr>
+          ))}
           {waiting > 0 && (
             <tr>
               <td colSpan={7} className="muted">
@@ -216,6 +233,13 @@ export function ContainerTable({ snap }: { snap: TrackedBooking["latest"] extend
 /** Small tags with a container's extra port details (S-051 to S-059). Only shows what the port reports. */
 export function ContainerChips({ c, bookedVessel }: { c: Container; bookedVessel: string | null }) {
   const chips: { tone: "bad" | "warn" | "ok" | "info"; text: string; title?: string }[] = [];
+  if (c.bookingUnconfirmed) {
+    chips.push({
+      tone: "info",
+      text: "Booking not confirmed yet",
+      title: "Picked up under this booking. The port has no current record to confirm it's still on it (usually because the empty is out). Efficio checks again on each refresh.",
+    });
+  }
   for (const h of c.holds ?? []) chips.push({ tone: "bad", text: `Hold: ${h}` });
   if (c.plannedVessel && bookedVessel && c.plannedVessel.id !== bookedVessel && c.stage !== "LOADED_ON_VESSEL") {
     chips.push({ tone: "bad", text: `Rolled to ${c.plannedVessel.name ?? c.plannedVessel.id}` });

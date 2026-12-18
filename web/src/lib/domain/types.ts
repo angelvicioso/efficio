@@ -61,6 +61,23 @@ export interface Container {
   /** Gate appointment for delivering it. */
   appointment?: { at: string; ref: string | null } | null;
   yardPosition?: string | null;
+  /**
+   * S-064: true when the container is on this booking only through a gate record and the port
+   * has no current container record to confirm it still belongs here (usually: the empty is out
+   * with the exporter). Counted as normal; shown as "not confirmed yet".
+   */
+  bookingUnconfirmed?: boolean;
+}
+
+/** S-064: a container picked up (or delivered) under this booking that the port now has on another booking. */
+export interface MovedContainer {
+  number: string;
+  sizeType: string;
+  /** The gate move under THIS booking (empty pickup, or full delivery if there was no pickup). */
+  emptyPickedUpAt: string | null;
+  fullGateInAt: string | null;
+  /** When the port's record on the other booking starts (its gate-in), if known. */
+  seenOnOtherBookingAt: string | null;
 }
 
 /** Vessel progress at the terminal (S-054). */
@@ -98,6 +115,12 @@ export interface PortBookingSnapshot {
    * used when individual container records are incomplete.
    */
   tally?: { emptiesOut: number; loadsIn: number };
+  /**
+   * S-064: containers whose gate records name this booking but that the port now has on a
+   * different booking. Left out of `containers` and every count. The other booking's number is
+   * never stored (it may belong to another company, R-017).
+   */
+  movedOff?: MovedContainer[];
   vesselProgress?: VesselProgress;
   /** Late-gate arrangements the terminal lists for this vessel (S-053), as readable lines. */
   lateGate?: string[];

@@ -183,3 +183,91 @@ describe("extra container details from N4 units (S-051 to S-059)", () => {
     expect(c[0].trucker).toBe("LSTR");
   });
 });
+
+describe("confirming containers still belong to the booking (S-064)", () => {
+  const ms2 = (iso: string) => Date.parse(iso);
+  /** Like client(), but with extra unit records the per-container lookup can find. */
+  function clientWith(extraUnits: unknown[], opts: { failLookup?: boolean } = {}) {
+    const calls: string[] = [];
+    const fetchFn = (async (url: string | URL) => {
+      const u = String(url);
+      calls.push(u);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+      if (u.endsWith("/token")) return json({ access_token: "t", expires_in: 14400 });
+      if (u.includes("orders/bookings")) return json({ content: BOOKINGS });
+      if (u.includes("vessel/vesselvisits")) return json({ content: VISITS });
+      if (u.includes("inventory/units")) {
+        if (opts.failLookup && decodeURIComponent(u).includes("unitId=")) return json({}, 500);
+        return json({ content: [...UNITS, ...extraUnits] });
+      }
+      if (u.includes("road/gatetransactions")) return json({ content: GATES });
+      return json({ content: [] });
+    }) as typeof fetch;
+    const c = new EvpClient({ baseUrl: "https://n4.test/v3/evp", tokenUrl: "https://n4.test/token", clientId: "a", clientSecret: "b", operator: "POHA" }, fetchFn);
+    return { c, calls };
+  }
+  const lookup = (c: EvpClient, trace?: (l: string) => void) =>
+    new NavisPortHoustonAdapter(c).lookupBooking({ carrierCode: "MAEU", bookingNumber: "MAE1234567" }, trace);
+
+  it("moves a container off the booking when the port now has it on another one", async () => {
+    // MSKU3333333 was picked up empty under MAE1234567 on Nov 23, then came back full under another booking.
+    const { c } = clientWith([
+      { unitId: "MSKU3333333", departOrderNbr: "SOMEONE999", line: "MAE", freightKind: "FCL", transitState: "S40_YARD", timestamps: { timeIn: ms2("2026-11-25T09:00:00Z") } },
+    ]);
+    const trace: string[] = [];
+    const s = await lookup(c, (l) => trace.push(l));
+    expect(s.containers!.map((x) => x.number)).toEqual(["MSKU1111111", "MSKU2222222"]);
+    expect(s.movedOff).toEqual([
+      { number: "MSKU3333333", sizeType: "", emptyPickedUpAt: "2026-11-23T11:00:00.000Z", fullGateInAt: null, seenOnOtherBookingAt: "2026-11-25T09:00:00.000Z" },
+    ]);
+    expect(trace.join("\n")).toMatch(/1 moved to another booking/);
+    // The other booking's number is never kept (it may be another company's, R-017).
+    expect(JSON.stringify(s)).not.toContain("SOMEONE999");
+  });
+
+  it("keeps a container the port has no current record for, marked not confirmed yet", async () => {
+    const { c } = clientWith([]);
+    const s = await lookup(c);
+    const third = s.containers!.find((x) => x.number === "MSKU3333333")!;
+    expect(third.bookingUnconfirmed).toBe(true);
+    expect(s.containers!.find((x) => x.number === "MSKU1111111")!.bookingUnconfirmed).toBeUndefined();
+    expect(s.movedOff).toBeUndefined();
+  });
+
+  it("ignores an older trip of the same container on another booking", async () => {
+    const { c } = clientWith([
+      { unitId: "MSKU3333333", departOrderNbr: "OLDTRIP001", line: "MAE", transitState: "S70_DEPARTED", timestamps: { timeIn: ms2("2026-10-01T00:00:00Z"), timeOut: ms2("2026-10-05T00:00:00Z") } },
+    ]);
+    const s = await lookup(c);
+    expect(s.movedOff).toBeUndefined();
+    expect(s.containers!.find((x) => x.number === "MSKU3333333")!.bookingUnconfirmed).toBe(true);
+  });
+
+  it("only looks up containers that are missing from the booking's current records", async () => {
+    const { c, calls } = clientWith([]);
+    await lookup(c);
+    const unitLookups = calls.map(decodeURIComponent).filter((u) => u.includes("unitId="));
+    expect(unitLookups).toHaveLength(1);
+    expect(unitLookups[0]).toContain("unitId=MSKU3333333");
+  });
+
+  it("treats a failed lookup as not confirmed, never as moved", async () => {
+    const { c } = clientWith([], { failLookup: true });
+    const trace: string[] = [];
+    const s = await lookup(c, (l) => trace.push(l));
+    expect(s.containers).toHaveLength(3);
+    expect(s.movedOff).toBeUndefined();
+    expect(trace.join("\n")).toMatch(/1 lookup\(s\) failed/);
+  });
+
+  it("decides from the port's records", async () => {
+    const { membershipFromUnits } = await import("../ports/navis/adapter");
+    const c = { number: "ABCU1234560", emptyPickedUpAt: "2026-11-20T10:00:00.000Z", fullGateInAt: null };
+    const rec = (departOrderNbr: string, timeIn?: string, line = "MAE") => ({ unitId: "ABCU1234560", departOrderNbr, line, timestamps: timeIn ? { timeIn: ms2(timeIn) } : {} });
+    expect(membershipFromUnits(c, [rec("BK1", "2026-11-22T00:00:00Z")], "BK1", "MAE")).toEqual({ result: "confirmed" });
+    expect(membershipFromUnits(c, [rec("BK2")], "BK1", "MAE")).toEqual({ result: "moved", seenAt: null }); // advised for another booking
+    expect(membershipFromUnits(c, [rec("BK1", "2026-11-22T00:00:00Z", "MSC")], "BK1", "MAE").result).toBe("moved"); // same number, other carrier
+    expect(membershipFromUnits(c, [], "BK1", "MAE")).toEqual({ result: "unconfirmed" });
+    expect(membershipFromUnits(c, [{ ...rec("BK2", "2026-11-22T00:00:00Z"), unitId: "OTHER000000" }], "BK1", "MAE")).toEqual({ result: "unconfirmed" });
+  });
+});

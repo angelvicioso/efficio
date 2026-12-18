@@ -93,6 +93,12 @@ All five endpoints answered (100 records per page). **Every list contains all co
 | Container list | `inventory/units` with `departOrderNbr` = booking: `unitId`, `freightKind`, `transitState` (S30–S50 at terminal, S60+ loaded), `timestamps.timeIn` / `timeOfLoading` | |
 | Gate moves | `road/gatetransactions` with `eqoNbr` = booking: `subType` DM = empty out, RE = full in; `ctrId`, `handled` | **DM confirmed** 2026-11-26; RE still to confirm with a delivered container |
 
+### Containers moved between bookings (S-064, D-043)
+
+Gate records (`road/gatetransactions`) keep the booking used at the gate forever. Container records (`inventory/units`) show the container's **current** booking (`departOrderNbr`). Containers that appear only in the gate records are looked up with `inventory/units?predicate=unitId=<container>`. A record on a different booking, starting after our gate move, means it was moved.
+
+**To verify live:** that `unitId=` filters server-side (the Test a booking report says "didn't narrow results server-side" if not), and a real moved container (Q-046).
+
 ### Extra fields (D-038, to verify with real held / rolled / reefer containers)
 | Efficio | N4 source |
 |---|---|

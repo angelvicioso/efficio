@@ -122,7 +122,12 @@ export async function runBookingCheck(carrierCode: string, bookingNumber: string
       `  Booked: ${(s.equipment ?? []).map((e) => `${e.quantity} × ${sizeTypeLabel(e.sizeType)} (${e.sizeType})`).join(", ") || "—"}`,
       `  Containers: ${p.booked} booked · ${p.pickedUp} picked up (${p.booked - p.pickedUp} not yet) · ${p.atTerminal} at terminal · ${p.loaded} on vessel`,
       ...(s.containers ?? []).map(
-        (c) => `    ${c.number}  ${sizeTypeLabel(c.sizeType) || "?"}  ${c.stage}  out ${t(c.emptyPickedUpAt)}  in ${t(c.fullGateInAt)}  loaded ${t(c.loadedAt)}`,
+        (c) =>
+          `    ${c.number}  ${sizeTypeLabel(c.sizeType) || "?"}  ${c.stage}  out ${t(c.emptyPickedUpAt)}  in ${t(c.fullGateInAt)}  loaded ${t(c.loadedAt)}` +
+          (c.bookingUnconfirmed ? "  (booking not confirmed yet)" : ""),
+      ),
+      ...(s.movedOff ?? []).map(
+        (c) => `    ${c.number}  MOVED to another booking (picked up ${t(c.emptyPickedUpAt)} under this one; not counted)`,
       ),
       "",
       "Times are Houston time. Compare these with what Orlando sees in Lynx for the same booking.",

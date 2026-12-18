@@ -1,5 +1,5 @@
 import type { BookingRef, PortAdapter } from "./adapter";
-import type { Container, EquipmentLine, PortBookingSnapshot, Terminal } from "@/lib/domain/types";
+import type { Container, EquipmentLine, MovedContainer, PortBookingSnapshot, Terminal } from "@/lib/domain/types";
 import { containerCheckDigit } from "@/lib/domain/containers";
 
 const HOUR = 60 * 60 * 1000;
@@ -28,6 +28,8 @@ interface Scenario {
   vesselPhase?: string;
   berth?: string;
   lateGate?: string[];
+  /** S-064 demo: containers picked up under this booking that the port now has on another one. */
+  movedOff?: number;
   /** Hours the vessel's departure moves later on each of the next two refreshes (S-054 demo). */
   etdDriftH?: number;
 }
@@ -42,7 +44,7 @@ export const MOCK_SCENARIOS: Record<string, Scenario> = {
   HOU1002: { description: "Receiving open, a container on customs hold", terminal: "BAYPORT", carrierCode: "MAEU", visitId: "MAEHOU247", vesselName: "MAERSK HOUSTON", voyage: "247E", opensIn: -1 * DAY, cargoCutoffIn: 4 * DAY + 3 * HOUR, etdIn: 6 * DAY, equipment: [{ sizeType: "45G1", quantity: 4 }], pickedUp: 4, delivered: 2, vesselPhase: "20INBOUND",
     extras: { 1: { holds: ["Customs exam"] }, 2: { appointment: { at: "+20h", ref: "APT-55102" } }, 3: { appointment: { at: "+26h", ref: "APT-55117" } } } },
   HOU1003: { description: "Closing soon, containers outstanding", terminal: "BARBOURS_CUT", carrierCode: "HLCU", visitId: "HAMEXP033", vesselName: "HAMBURG EXPRESS", voyage: "033W", opensIn: -4 * DAY, cargoCutoffIn: 20 * HOUR, etdIn: 2 * DAY, equipment: [{ sizeType: "22G1", quantity: 3 }], pickedUp: 2, delivered: 1, vesselPhase: "40WORKING", berth: "BCT Berth 3",
-    lateGate: ["Late arrivals accepted until 4 hours after cargo cutoff, with Hapag-Lloyd approval"], extras: { 0: { vgmVerifiedAt: null } } },
+    lateGate: ["Late arrivals accepted until 4 hours after cargo cutoff, with Hapag-Lloyd approval"], extras: { 0: { vgmVerifiedAt: null }, 1: { bookingUnconfirmed: true } }, movedOff: 1 },
   HOU1004: { description: "Receiving closed, one container missed the cutoff", terminal: "BAYPORT", carrierCode: "CMDU", visitId: "CMATEX0FL", vesselName: "CMA CGM TEXAS", voyage: "0FL3SW1MA", opensIn: -7 * DAY, cargoCutoffIn: -1 * DAY, etdIn: 1 * DAY, equipment: [{ sizeType: "45G1", quantity: 5 }], pickedUp: 5, delivered: 4, loaded: 3, vesselPhase: "40WORKING", berth: "BPT Berth 2",
     extras: { 3: { lastFreeDay: "-6h", dwellDays: 5 } } },
   HOU1005: { description: "Reefers; cutoff and vessel departure move on refresh", terminal: "BAYPORT", carrierCode: "ONEY", visitId: "ONEGUL012", vesselName: "ONE GULF", voyage: "012W", opensIn: -2 * DAY, cargoCutoffIn: 5 * DAY, etdIn: 7 * DAY, equipment: [{ sizeType: "45R1", quantity: 2 }], pickedUp: 1, delivered: 0, etdDriftH: 24,
@@ -141,6 +143,7 @@ export class MockPortHoustonAdapter implements PortAdapter {
       ],
       equipment: scenario.equipment,
       containers: mockContainers(key, scenario, anchor),
+      ...(scenario.movedOff ? { movedOff: mockMoved(key, scenario, anchor) } : {}),
       raw: {
         mock: true,
         scenario: scenario.description,
@@ -151,6 +154,21 @@ export class MockPortHoustonAdapter implements PortAdapter {
       fetchedAt: fetchedAt.toISOString(),
     };
   }
+}
+
+/** S-064 demo: containers picked up under the booking, later moved by the carrier to another one. */
+function mockMoved(bookingNumber: string, s: Scenario, anchor: number): MovedContainer[] {
+  const prefix = OWNER_PREFIX[s.carrierCode] ?? "XXXU";
+  return Array.from({ length: s.movedOff ?? 0 }, (_, i) => {
+    const first10 = `${prefix}${serial(`${bookingNumber}-moved-${i}`)}`;
+    return {
+      number: `${first10}${containerCheckDigit(first10)}`,
+      sizeType: s.equipment[0]?.sizeType ?? "",
+      emptyPickedUpAt: new Date(anchor - 3 * DAY).toISOString(),
+      fullGateInAt: null,
+      seenOnOtherBookingAt: new Date(anchor - 1 * DAY).toISOString(),
+    };
+  });
 }
 
 const TRUCKERS = ["Lone Star Drayage", "Gulf Coast Trucking", "Bayou City Haulers"];

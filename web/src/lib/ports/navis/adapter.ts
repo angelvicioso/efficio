@@ -1,5 +1,5 @@
 import type { BookingRef, PortAdapter } from "../adapter";
-import type { Container, ContainerStage, EquipmentLine, PortBookingSnapshot } from "@/lib/domain/types";
+import type { Container, ContainerStage, EquipmentLine, MovedContainer, PortBookingSnapshot } from "@/lib/domain/types";
 import { EvpClient } from "./evpClient";
 import { fetchVesselVisit, lineDates, terminalFor, toIso, type LineDates } from "./vesselVisits";
 
@@ -149,6 +149,105 @@ export function buildContainers(units: N4Unit[], gates: N4GateTransaction[]): Co
     Object.assign(c, unitDetails(u));
   }
   return [...byId.values()].sort((a, b) => a.number.localeCompare(b.number));
+}
+
+/** S-064: how many gate-only containers to look up per refresh, to keep the call count small. */
+export const MAX_MEMBERSHIP_LOOKUPS = 15;
+
+export type Membership =
+  | { result: "confirmed" }
+  | { result: "unconfirmed" }
+  | { result: "moved"; seenAt: string | null };
+
+/**
+ * S-064: does the port still have this container on this booking?
+ *
+ * Only asked for containers that appear in this booking's gate records but NOT in its current
+ * unit records: gate records are permanent history, so a container later moved to another
+ * booking keeps showing up here through them. `records` are the port's unit records for this
+ * container number (any booking). Records that ended before our gate move (an earlier trip of
+ * the same box) are ignored, so an old booking is never mistaken for a move.
+ */
+export function membershipFromUnits(
+  c: Pick<Container, "number" | "emptyPickedUpAt" | "fullGateInAt">,
+  records: N4Unit[],
+  bookingNumber: string,
+  lineId: string | null | undefined,
+): Membership {
+  const firstGate = [c.emptyPickedUpAt, c.fullGateInAt].filter(Boolean).map((t) => Date.parse(t!)).sort((a, b) => a - b)[0];
+  const SLACK = 60 * 60 * 1000;
+  const relevant = records.filter((u) => {
+    if (!same(u.unitId, c.number)) return false;
+    if (firstGate === undefined) return true;
+    const tin = toIso(u.timestamps?.timeIn);
+    const tout = toIso(u.timestamps?.timeOut);
+    if (tin) return Date.parse(tin) >= firstGate - SLACK;
+    if (tout) return Date.parse(tout) >= firstGate - SLACK;
+    return true; // advised but not arrived yet: a current record
+  });
+  const ours = (u: N4Unit) => same(u.departOrderNbr, bookingNumber) && (!u.line || !lineId || same(u.line, lineId));
+  if (relevant.some(ours)) return { result: "confirmed" };
+  const elsewhere = relevant.filter((u) => u.departOrderNbr?.trim() && !ours(u));
+  if (elsewhere.length === 0) return { result: "unconfirmed" };
+  const seen = elsewhere.map((u) => toIso(u.timestamps?.timeIn)).filter((t): t is string => !!t).sort();
+  return { result: "moved", seenAt: seen[seen.length - 1] ?? null };
+}
+
+/**
+ * S-064: checks the gate-only containers against the port's container records and splits them
+ * into kept (possibly marked "not confirmed yet") and moved to another booking.
+ */
+export async function checkMembership(
+  client: EvpClient,
+  containers: Container[],
+  unitsOnBooking: N4Unit[],
+  bookingNumber: string,
+  lineId: string | null | undefined,
+  trace: TraceFn = () => {},
+): Promise<{ containers: Container[]; movedOff: MovedContainer[]; checks: { container: string; result: string }[] }> {
+  const onBooking = new Set(unitsOnBooking.map((u) => u.unitId?.trim().toUpperCase()).filter(Boolean));
+  const gateOnly = containers.filter((c) => !onBooking.has(c.number.toUpperCase()));
+  if (gateOnly.length === 0) {
+    trace("Booking check (S-064): every container has a current record on this booking ✓");
+    return { containers, movedOff: [], checks: [] };
+  }
+  const kept: Container[] = containers.filter((c) => onBooking.has(c.number.toUpperCase()));
+  const movedOff: MovedContainer[] = [];
+  const checks: { container: string; result: string }[] = [];
+  let narrowed = true;
+  let failed = 0;
+  for (const [i, c] of gateOnly.entries()) {
+    if (i >= MAX_MEMBERSHIP_LOOKUPS) {
+      kept.push({ ...c, bookingUnconfirmed: true });
+      checks.push({ container: c.number, result: "not checked (limit)" });
+      continue;
+    }
+    let m: Membership;
+    try {
+      const all = await client.query<N4Unit>("inventory/units", { predicate: `unitId=${c.number}`, maxPages: 1 });
+      if (all.some((u) => !same(u.unitId, c.number))) narrowed = false;
+      m = membershipFromUnits(c, all, bookingNumber, lineId);
+    } catch {
+      failed++;
+      m = { result: "unconfirmed" };
+    }
+    checks.push({ container: c.number, result: m.result });
+    if (m.result === "moved") {
+      movedOff.push({ number: c.number, sizeType: c.sizeType, emptyPickedUpAt: c.emptyPickedUpAt, fullGateInAt: c.fullGateInAt, seenOnOtherBookingAt: m.seenAt });
+    } else {
+      kept.push(m.result === "unconfirmed" ? { ...c, bookingUnconfirmed: true } : c);
+    }
+  }
+  const count = (r: string) => checks.filter((x) => x.result === r).length;
+  trace(
+    `Booking check (S-064): ${gateOnly.length} container(s) only in gate records → ${count("confirmed")} confirmed, ` +
+      `${count("moved")} moved to another booking, ${count("unconfirmed")} not confirmable yet` +
+      (count("not checked (limit)") ? `, ${count("not checked (limit)")} not checked (limit ${MAX_MEMBERSHIP_LOOKUPS})` : "") +
+      (failed ? `, ${failed} lookup(s) failed ✗` : "") +
+      (narrowed ? "" : " (the unitId= filter didn't narrow results server-side; extras ignored)"),
+  );
+  kept.sort((a, b) => a.number.localeCompare(b.number));
+  return { containers: kept, movedOff, checks };
 }
 
 /**
@@ -313,9 +412,11 @@ export class NavisPortHoustonAdapter implements PortAdapter {
     // 3. Its containers: unit records and gate moves, exact booking number (and line) only.
     let units: N4Unit[] = [];
     let gates: N4GateTransaction[] = [];
+    let unitsOk = false;
     try {
       const all = await this.client.query<N4Unit>("inventory/units", { predicate: `departOrderNbr=${bookingNumber}`, maxPages: 1 });
       units = all.filter((u) => same(u.departOrderNbr, bookingNumber) && (!u.line || !booking.lineId || same(u.line, booking.lineId)));
+      unitsOk = true;
       trace(`Containers (units): ${all.length} returned, ${units.length} on this booking`);
     } catch (e) {
       trace(`Containers (units) lookup failed ✗: ${e instanceof Error ? e.message : String(e)}`);
@@ -328,7 +429,13 @@ export class NavisPortHoustonAdapter implements PortAdapter {
     } catch (e) {
       trace(`Gate moves lookup failed ✗: ${e instanceof Error ? e.message : String(e)}`);
     }
-    const containers = buildContainers(units, gates);
+    let containers = buildContainers(units, gates);
+    // 4. S-064: gate records are permanent, so confirm gate-only containers still belong here.
+    let movedOff: MovedContainer[] = [];
+    let membershipChecks: { container: string; result: string }[] = [];
+    if (unitsOk) {
+      ({ containers, movedOff, checks: membershipChecks } = await checkMembership(this.client, containers, units, bookingNumber, booking.lineId, trace));
+    }
 
     return {
       source: this.source,
@@ -342,6 +449,7 @@ export class NavisPortHoustonAdapter implements PortAdapter {
       equipment: equipmentOf(booking),
       containers,
       tally: { emptiesOut: booking.tally ?? 0, loadsIn: booking.tallyReceive ?? 0 },
+      ...(movedOff.length ? { movedOff } : {}),
       ...(visitRaw
         ? {
             vesselProgress: {
@@ -353,7 +461,7 @@ export class NavisPortHoustonAdapter implements PortAdapter {
             lateGate: lateGateLines(visitRaw),
           }
         : {}),
-      raw: trimmedRaw(booking, visitRaw, units, gates),
+      raw: { ...trimmedRaw(booking, visitRaw, units, gates), ...(membershipChecks.length ? { bookingChecks: membershipChecks } : {}) },
       fetchedAt,
     };
   }
