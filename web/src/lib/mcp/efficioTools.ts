@@ -12,6 +12,7 @@ import { carrierName, carrierTrackingLink } from "@/lib/domain/carriers";
 import { CALENDAR_KINDS, calendarEvents, houstonDay } from "@/lib/domain/calendar";
 import { CONTAINER_STAGE_LABELS, TERMINAL_LABELS, sizeTypeLabel, type Container } from "@/lib/domain/types";
 import type { Rates } from "@/lib/domain/rates";
+import { ACTIVITY_NOTES, activityStats, type ActivityGroupBy } from "@/lib/domain/activity";
 
 /**
  * What an AI assistant can ask Efficio over MCP (S-066). Read-only, and always as the key's
@@ -258,6 +259,18 @@ export class EfficioTools {
         ...(e.severity ? { attention: e.severity } : {}),
       })),
       calendar_link: this.link(org, "/calendar"),
+    };
+  }
+
+  activity(input: { organization?: string; from?: string; to?: string; carrier?: string; vessel?: string; group_by?: ActivityGroupBy }) {
+    const { org, rates, list } = this.context(input.organization);
+    if (input.from && input.to && input.from > input.to) throw new ToolInputError("from must be on or before to.");
+    return {
+      organization: org.name,
+      ...activityStats(list, rates, this.now(), { from: input.from, to: input.to, carrier: input.carrier, vessel: input.vessel, groupBy: input.group_by }),
+      ...(rates ? { your_rates_used: { detention_free_days: rates.detentionFreeDays, detention_days_4_to_6: rates.detentionDay4to6, detention_day_7_plus: rates.detentionDay7plus, chassis_per_day: rates.chassisPerDay, chassis_free_days: rates.chassisFreeDays } } : {}),
+      notes: ACTIVITY_NOTES,
+      rates_link: this.link(org, "/preferences/rates"),
     };
   }
 

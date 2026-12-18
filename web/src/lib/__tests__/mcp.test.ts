@@ -103,7 +103,7 @@ describe("MCP server (S-066)", () => {
     expect(init.body.result.instructions).toMatch(/Houston local time/);
     const list = await call(token, "tools/list");
     const names = list.body.result.tools.map((t: { name: string }) => t.name).sort();
-    expect(names).toEqual(["get_booking", "list_bookings", "list_exceptions", "list_organizations", "list_vessels", "upcoming_dates"]);
+    expect(names).toEqual(["activity_stats", "get_booking", "list_bookings", "list_exceptions", "list_organizations", "list_vessels", "upcoming_dates"]);
     expect(list.body.result.tools.every((t: { annotations?: { readOnlyHint?: boolean } }) => t.annotations?.readOnlyHint)).toBe(true);
   });
 
@@ -139,6 +139,12 @@ describe("MCP server (S-066)", () => {
     expect(ex.data.money_usd).toBeDefined();
     const dates = await tool(token, "upcoming_dates", { days: 30, from: "2020-01-01" });
     expect(dates.data.to).toBe("2020-01-30");
+    const act = await tool(token, "activity_stats", { group_by: "carrier" });
+    expect(act.data.containers).toBeGreaterThan(0);
+    expect(act.data.held_empty_to_delivered.all.average_days).toBeGreaterThan(0);
+    expect(act.data.estimated_cost_usd.total).toBeGreaterThanOrEqual(0);
+    expect(act.data.groups.length).toBe(2);
+    expect((await tool(token, "activity_stats", { from: "2026-12-10", to: "2026-12-01" })).isError).toBe(true);
     const vessels = await tool(token, "list_vessels");
     expect(vessels.data.vessels.length).toBe(2);
   });

@@ -2,7 +2,7 @@
 
 Story S-066 · Decision D-045 · Risk R-028 · Question Q-047
 
-Customers can connect an AI assistant (Claude, ChatGPT, Cursor, VS Code...) to Efficio and ask about their bookings in plain words: "what needs attention this week?", "where are the containers on HOU1003?", "how much detention are we paying?".
+Customers can connect an AI assistant (Claude, ChatGPT, Cursor, VS Code...) to Efficio and ask about their bookings in plain words: "what needs attention this week?", "where are the containers on HOU1003?", "how much detention are we paying?", "how many days on average are we holding containers?", "what did detention cost us by carrier last month?".
 
 ## How a customer connects
 
@@ -25,6 +25,7 @@ Read-only tools. Each one answers as the key's user, with that company's excepti
 | `list_exceptions` | What needs attention, with total money owed and at risk |
 | `upcoming_dates` | Calendar dates in a period (default next 14 days) |
 | `list_vessels` | Bookings and container totals per vessel |
+| `activity_stats` | Averages and cost over time (S-067): days holding containers (empty out → delivered), days at the terminal, delivery vs cutoff, rolled, estimated detention/chassis/storage; by carrier, vessel, month, trucker or booking |
 
 Times are written in Houston time with the full date ("Sat 2026-12-19 10:00 AM"). Every answer links back to the booking in Efficio.
 

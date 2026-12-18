@@ -14,7 +14,9 @@ const INSTRUCTIONS = `Efficio tracks ocean export bookings at Port Houston with 
 All times are Houston local time (America/Chicago). "Already owed" money is charges adding up now;
 "at risk" is what could be charged if the booking's critical problems aren't fixed. Data is the
 latest the port reported (see port_data_checked). Efficio is read-only from here: to track, refresh
-or remove bookings, use the efficio_link. Don't guess booking numbers; list them first.`;
+or remove bookings, use the efficio_link. Don't guess booking numbers; list them first.
+For averages, trends and costs over time (days holding containers, detention spend, by carrier or
+month), use activity_stats and mention its notes when they matter (estimates, tracked bookings only).`;
 
 const org = z.string().max(80).optional().describe("Organization slug. Leave out unless you are a super admin (see list_organizations).");
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
@@ -88,6 +90,25 @@ export function buildMcpServer(deps: McpDeps, user: User): McpServer {
       annotations: READ_ONLY,
     },
     async (a) => run(() => tools.upcomingDates(a)),
+  );
+  const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+  server.registerTool(
+    "activity_stats",
+    {
+      title: "Activity and cost",
+      description:
+        "Averages and totals over your tracked containers: days held (empty picked up → delivered full, what detention is charged on), days at the terminal before loading, how close to the cutoff containers arrive, rolled containers, and estimated cost (detention, chassis, export storage) with your company's rates. Optionally for a period, a carrier or a vessel, and broken down by carrier, vessel, month, trucker or booking. Use it for questions like \"how many days on average are we holding containers?\" or \"what has detention cost us by carrier?\".",
+      inputSchema: {
+        organization: org,
+        from: day.optional().describe("First day (YYYY-MM-DD, Houston), by the container's first gate move."),
+        to: day.optional().describe("Last day (YYYY-MM-DD, Houston)."),
+        carrier: z.string().max(40).optional().describe("Carrier name or SCAC."),
+        vessel: z.string().max(60).optional().describe("Part of a vessel name."),
+        group_by: z.enum(["carrier", "vessel", "month", "trucker", "booking"]).optional(),
+      },
+      annotations: READ_ONLY,
+    },
+    async (a) => run(() => tools.activity(a)),
   );
   server.registerTool(
     "list_vessels",
