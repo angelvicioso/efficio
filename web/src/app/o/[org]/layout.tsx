@@ -39,6 +39,7 @@ export default async function OrgLayout({
           <Link href={`/o/${org.slug}`}>Bookings</Link>
           <Link href={`/o/${org.slug}/vessels`}>Vessels</Link>
           <Link href={`/o/${org.slug}/calendar`}>Calendar</Link>
+          <Link href={`/o/${org.slug}/empties`}>Empties</Link>
           {org.type !== "ocean_carrier" && <Link href={`/o/${org.slug}/carriers`}>Carriers</Link>}
           <NavMenu label="Preferences">
               <Link href={`/o/${org.slug}/preferences/exceptions`}>Exceptions</Link>

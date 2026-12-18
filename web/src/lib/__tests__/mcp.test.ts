@@ -8,6 +8,7 @@ import { RatesService } from "../ratesService";
 import { ExceptionSettingsService } from "../exceptionSettingsService";
 import { handleMcpRequest } from "../mcp/server";
 import { houstonTime } from "../mcp/efficioTools";
+import { EmptiesService } from "../emptiesService";
 
 const PASSWORD = "correct-horse-battery";
 
@@ -28,7 +29,12 @@ async function setup() {
   await bookings.add(acme, { carrierCode: "HLCU", bookingNumber: "HOU1003" });
   await bookings.add(globex, { carrierCode: "MSCU", bookingNumber: "HOU1001" });
   const tokens = new ApiTokenService(db);
-  const deps = { accounts, bookings, rates: new RatesService(db), exceptionSettings: new ExceptionSettingsService(db), linkBase: "https://efficio.test" };
+  const empties = new EmptiesService(db, new MockPortHoustonAdapter());
+  await empties.refreshIfStale();
+  const maersk = accounts.createOrganization({ name: "Maersk Line", type: "ocean_carrier", domains: ["maersk.com"], carrierCode: "MAEU" });
+  const { token: inv } = accounts.createInvite({ email: "max@maersk.com", orgId: maersk.id, orgRole: "member", createdBy: root.id });
+  const max = await accounts.acceptInvite(inv, { name: "Max", password: PASSWORD });
+  const deps = { accounts, bookings, rates: new RatesService(db), exceptionSettings: new ExceptionSettingsService(db), empties, linkBase: "https://efficio.test" };
   let id = 0;
   /** One JSON-RPC call over HTTP, like an MCP client makes. */
   const call = async (token: string | null, method: string, params: unknown = {}) => {
@@ -48,7 +54,7 @@ async function setup() {
     const r = body.result;
     return { isError: !!r.isError, text: r.content[0].text as string, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
-  return { db, accounts, tokens, root, acme, globex, ann, gia, call, tool };
+  return { db, accounts, tokens, root, acme, globex, ann, gia, max, call, tool };
 }
 
 describe("access keys for AI assistants (S-066)", () => {
@@ -103,7 +109,7 @@ describe("MCP server (S-066)", () => {
     expect(init.body.result.instructions).toMatch(/Houston local time/);
     const list = await call(token, "tools/list");
     const names = list.body.result.tools.map((t: { name: string }) => t.name).sort();
-    expect(names).toEqual(["activity_stats", "get_booking", "list_bookings", "list_exceptions", "list_organizations", "list_vessels", "upcoming_dates"]);
+    expect(names).toEqual(["activity_stats", "empty_availability", "get_booking", "list_bookings", "list_exceptions", "list_organizations", "list_vessels", "upcoming_dates"]);
     expect(list.body.result.tools.every((t: { annotations?: { readOnlyHint?: boolean } }) => t.annotations?.readOnlyHint)).toBe(true);
   });
 
@@ -152,11 +158,23 @@ describe("MCP server (S-066)", () => {
   it("lets super admins ask about any company, but they must name it", async () => {
     const { tool, tokens, root } = await setup();
     const { token } = tokens.create(root.id, "Claude");
-    expect((await tool(token, "list_organizations")).data.organizations).toHaveLength(2);
+    expect((await tool(token, "list_organizations")).data.organizations).toHaveLength(3);
     const unnamed = await tool(token, "list_bookings");
     expect(unnamed.isError).toBe(true);
     const named = await tool(token, "list_bookings", { organization: "globex-shipping" });
     expect(named.data.bookings.map((b: { booking_number: string }) => b.booking_number)).toEqual(["HOU1001"]);
+  });
+
+  it("shows exporters every carrier's empties, and carriers only their own (S-068)", async () => {
+    const { tool, tokens, ann, max } = await setup();
+    const exp = await tool(tokens.create(ann.id, "c").token, "empty_availability");
+    const carriers = exp.data.terminals[0].carriers.map((c: { carrier: string }) => c.carrier);
+    expect(carriers.length).toBe(5);
+    expect(exp.data.terminals[0].carriers.find((c: { carrier: string }) => c.carrier.includes("MAEU")).you_have_bookings_with_them).toBe(true);
+    const only = await tool(tokens.create(ann.id, "d").token, "empty_availability", { carrier: "msc" });
+    expect(only.data.terminals[0].carriers).toHaveLength(1);
+    const car = await tool(tokens.create(max.id, "c").token, "empty_availability");
+    expect(car.data.terminals.flatMap((t: { carriers: { carrier: string }[] }) => t.carriers.map((c) => c.carrier))).toEqual(["Maersk (MAEU)", "Maersk (MAEU)"]);
   });
 
   it("writes times in Houston time with the date spelled out", () => {

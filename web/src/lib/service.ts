@@ -8,6 +8,7 @@ import { publicBaseUrl } from "./publicUrl";
 import { RatesService } from "./ratesService";
 import { ExceptionSettingsService } from "./exceptionSettingsService";
 import { ApiTokenService } from "./auth/apiTokens";
+import { EmptiesService } from "./emptiesService";
 
 let bookings: BookingService | null = null;
 let accounts: AccountService | null = null;
@@ -25,6 +26,12 @@ let exceptionSettings: ExceptionSettingsService | null = null;
 export function exceptionSettingsService(): ExceptionSettingsService {
   exceptionSettings ??= new ExceptionSettingsService(getDb());
   return exceptionSettings;
+}
+
+let empties: EmptiesService | null = null;
+export function emptiesService(): EmptiesService {
+  empties ??= new EmptiesService(getDb(), getPortAdapter());
+  return empties;
 }
 
 let apiTokens: ApiTokenService | null = null;

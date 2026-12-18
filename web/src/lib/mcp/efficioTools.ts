@@ -20,6 +20,8 @@ import { ACTIVITY_NOTES, activityStats, type ActivityGroupBy } from "@/lib/domai
  * Each function returns plain data; the MCP server turns it into tool results.
  */
 export interface McpDeps {
+  /** Latest reading of empties at the terminals (S-068). Optional so older callers still work. */
+  empties?: { latest(): { current: import("@/lib/domain/empties").EmptyAvailability | null; dayBefore: import("@/lib/domain/empties").EmptyAvailability | null; checkedAt: string | null } };
   accounts: AccountService;
   bookings: BookingService;
   rates: RatesService;
@@ -271,6 +273,42 @@ export class EfficioTools {
       ...(rates ? { your_rates_used: { detention_free_days: rates.detentionFreeDays, detention_days_4_to_6: rates.detentionDay4to6, detention_day_7_plus: rates.detentionDay7plus, chassis_per_day: rates.chassisPerDay, chassis_free_days: rates.chassisFreeDays } } : {}),
       notes: ACTIVITY_NOTES,
       rates_link: this.link(org, "/preferences/rates"),
+    };
+  }
+
+  emptyAvailability(input: { organization?: string; carrier?: string }) {
+    const { org, list } = this.context(input.organization);
+    const reading = this.deps.empties?.latest();
+    if (!reading?.current) throw new ToolInputError("No reading of empty containers yet. Try again in a few minutes.");
+    const { current, dayBefore } = reading;
+    const before = new Map<string, number>();
+    for (const t of dayBefore?.terminals ?? []) for (const l of t.lines) before.set(`${t.terminal}|${l.line}`, l.available);
+    // Carriers see only their own line (Q-049); exporters see every carrier.
+    const own = org.type === "ocean_carrier" ? (org.carrierCode ?? "").toUpperCase() : null;
+    const want = input.carrier?.trim().toLowerCase() || null;
+    const mine = new Set(list.map((b) => b.carrierCode));
+    return {
+      organization: org.name,
+      checked: houstonTime(current.fetchedAt),
+      ...(current.complete ? {} : { note: "The port had more containers than one check reads; some counts may be low." }),
+      terminals: current.terminals
+        .map((t) => ({
+          terminal: t.terminal ? TERMINAL_LABELS[t.terminal] : "Not reported",
+          carriers: t.lines
+            .filter((l) => (own ? l.line === own : true))
+            .filter((l) => !want || `${l.line} ${carrierName(l.line)}`.toLowerCase().includes(want))
+            .map((l) => ({
+              carrier: `${carrierName(l.line)} (${l.line})`,
+              ...(mine.has(l.line) ? { you_have_bookings_with_them: true } : {}),
+              available: l.available,
+              by_type: l.types,
+              held: l.onHold,
+              ...(dayBefore ? { change_vs_about_24h_ago: l.available - (before.get(`${t.terminal}|${l.line}`) ?? 0) } : {}),
+            })),
+        }))
+        .filter((t) => t.carriers.length > 0),
+      notes: ["Empties in the terminal yards by owning line. Carriers may reserve empties for particular customers; confirm the release with the carrier."],
+      empties_link: this.link(org, "/empties"),
     };
   }
 

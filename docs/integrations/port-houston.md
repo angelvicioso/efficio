@@ -93,6 +93,10 @@ All five endpoints answered (100 records per page). **Every list contains all co
 | Container list | `inventory/units` with `departOrderNbr` = booking: `unitId`, `freightKind`, `transitState` (S30–S50 at terminal, S60+ loaded), `timestamps.timeIn` / `timeOfLoading` | |
 | Gate moves | `road/gatetransactions` with `eqoNbr` = booking: `subType` DM = empty out, RE = full in; `ctrId`, `handled` | **DM confirmed** 2026-11-26; RE still to confirm with a delivered container |
 
+### Empties per carrier (S-068, D-047)
+
+`inventory/units?predicate=freightKind=MTY` returns empties in the yard (`transitState` S40), each with an owning `line` (Port Houston's 3-letter code, mapped to SCAC in `LINE_SCAC`), an `eqtypeId` and a terminal field. Empties stopped for road count as held. **To verify live:** the terminal field name (`facility` / `facilityId`), the line codes, and how many pages a full reading takes (R-029). The connection check now includes this query.
+
 ### Containers moved between bookings (S-064, D-043)
 
 Gate records (`road/gatetransactions`) keep the booking used at the gate forever. Container records (`inventory/units`) show the container's **current** booking (`departOrderNbr`). Containers that appear only in the gate records are looked up with `inventory/units?predicate=unitId=<container>`. A record on a different booking, starting after our gate move, means it was moved.

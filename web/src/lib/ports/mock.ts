@@ -1,6 +1,7 @@
 import type { BookingRef, PortAdapter } from "./adapter";
 import type { Container, EquipmentLine, MovedContainer, PortBookingSnapshot, Terminal } from "@/lib/domain/types";
 import { containerCheckDigit } from "@/lib/domain/containers";
+import { aggregateEmpties, type EmptyAvailability, type EmptyUnit } from "@/lib/domain/empties";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -65,6 +66,22 @@ export class MockPortHoustonAdapter implements PortAdapter {
   readonly source = "mock";
   readonly displayName = "Port Houston (simulated)";
   private lookups = new Map<string, number>();
+
+  /** Simulated empties per carrier (S-068): steady by type, drifting a little each hour. */
+  async emptyAvailability(now: Date = new Date()): Promise<EmptyAvailability> {
+    const hour = Math.floor(now.getTime() / 3_600_000);
+    const units: EmptyUnit[] = [];
+    for (const [line, base] of Object.entries(MOCK_EMPTIES)) {
+      for (const [terminal, scale] of [["BAYPORT", 1], ["BARBOURS_CUT", 0.6]] as const) {
+        for (const [sizeType, n] of Object.entries(base)) {
+          const drift = Number(serial(`${line}${terminal}${sizeType}${hour}`)) % 9 - 4;
+          const count = Math.max(0, Math.round(n * scale) + drift);
+          for (let i = 0; i < count; i++) units.push({ line, sizeType, terminal, onHold: i % 23 === 22 });
+        }
+      }
+    }
+    return { source: this.source, fetchedAt: now.toISOString(), complete: true, terminals: aggregateEmpties(units) };
+  }
   /**
    * Dates are anchored to the first lookup of any booking on the same vessel (rounded to the hour),
    * so refreshes are stable and every booking on a vessel shares one schedule.
@@ -170,6 +187,15 @@ function mockMoved(bookingNumber: string, s: Scenario, anchor: number): MovedCon
     };
   });
 }
+
+/** Simulated empties by carrier and type at Bayport (Barbours Cut has about 60% of these). */
+const MOCK_EMPTIES: Record<string, Record<string, number>> = {
+  MAEU: { "45G1": 140, "22G1": 85, "42G1": 40, "45R1": 22 },
+  MSCU: { "45G1": 110, "22G1": 120, "42G1": 55, "45R1": 8 },
+  HLCU: { "45G1": 48, "22G1": 30, "45R1": 12 },
+  CMDU: { "45G1": 62, "22G1": 44, "42G1": 18 },
+  ONEY: { "45G1": 6, "22G1": 14, "45R1": 3 },
+};
 
 const TRUCKERS = ["Lone Star Drayage", "Gulf Coast Trucking", "Bayou City Haulers"];
 

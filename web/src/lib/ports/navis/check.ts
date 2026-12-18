@@ -36,6 +36,7 @@ export const CHECKS: { resource: string; predicate?: string; why: string }[] = [
   { resource: "vessel/vesselvisits/active", why: "receiving window and cutoffs per carrier (lines[])" },
   { resource: "orders/bookings", why: "link a booking to its vessel visit; booked quantities" },
   { resource: "inventory/units", predicate: "category=EXPRT", why: "export containers: number, full/empty, where they are" },
+  { resource: "inventory/units", predicate: "freightKind=MTY", why: "empty containers per carrier (S-068): line code, type, terminal field" },
   { resource: "road/gatetransactions", why: "empties picked up and loads dropped off at the gate" },
   { resource: "inventory/moveevents", why: "containers loaded onto vessels" },
   { resource: "road/gateappointments", why: "truckers' gate appointments (S-055: fields to confirm)" },

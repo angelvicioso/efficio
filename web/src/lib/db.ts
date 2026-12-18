@@ -6,7 +6,7 @@ import path from "node:path";
  * SQLite via Node's built-in driver: no native build step, one file on disk.
  * Fine for a single-server POC; swap for Postgres when we have real users.
  */
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 /**
  * Shared bookings (P-001, D-015): one record per real booking (carrier + number).
@@ -129,6 +129,18 @@ const MIGRATIONS: Record<number, string> = {
       PRIMARY KEY (org_id, rate_key)
     );
   `,
+  // Port-wide readings, e.g. empty containers per carrier (S-068, D-047).
+  12: `
+    CREATE TABLE port_readings (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL,
+      source TEXT NOT NULL,
+      fetched_at TEXT NOT NULL,
+      data TEXT,
+      error TEXT
+    );
+    CREATE INDEX port_readings_kind ON port_readings(kind, id);
+  `,
   // Access keys for AI assistants over MCP (S-066, D-045).
   11: `
     CREATE TABLE api_tokens (
@@ -240,6 +252,15 @@ ${BOOKING_TABLES}${LOGIN_ATTEMPTS_TABLE}${PASSWORD_RESETS_TABLE}${EMAIL_TABLES}
     revoked_at TEXT
   );
   CREATE INDEX api_tokens_user ON api_tokens(user_id);
+  CREATE TABLE port_readings (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    source TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    data TEXT,
+    error TEXT
+  );
+  CREATE INDEX port_readings_kind ON port_readings(kind, id);
   CREATE INDEX users_org ON users(org_id);
   CREATE INDEX sessions_user ON sessions(user_id);
 `;

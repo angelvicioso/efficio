@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireOrgAccess } from "@/lib/auth/session";
-import { bookingService, exceptionSettingsService, ratesService } from "@/lib/service";
+import { bookingService, emptiesService, exceptionSettingsService, ratesService } from "@/lib/service";
+import { emptiesFor } from "@/lib/domain/empties";
+import { remainingToPickUp } from "@/lib/domain/containers";
+import { sizeTypeLabel } from "@/lib/domain/types";
 import { bookingExposure } from "@/lib/domain/exposure";
 import { money } from "@/lib/domain/rates";
 import { receivingStatus } from "@/lib/domain/status";
@@ -248,6 +251,7 @@ export default async function BookingPage({ params }: { params: Promise<{ org: s
             <ContainerCounts p={containerProgress(snap)} />
           </div>
           <ContainerTable snap={snap} />
+          <EmptiesHint org={org.slug} carrier={booking.carrierCode} snap={snap} />
         </section>
       )}
 
@@ -341,4 +345,28 @@ export default async function BookingPage({ params }: { params: Promise<{ org: s
 function fmtValue(v: string | null): string {
   if (!v) return "—";
   return /^\d{4}-\d{2}-\d{2}T/.test(v) ? formatHouston(v) : v;
+}
+
+/** S-068: when empties are still to collect, how many of this carrier's are at the port now. */
+function EmptiesHint({ org, carrier, snap }: { org: string; carrier: string; snap: NonNullable<Parameters<typeof containerProgress>[0]> }) {
+  const left = remainingToPickUp(containerProgress(snap));
+  if (left <= 0) return null;
+  const { current } = emptiesService().latest();
+  if (!current) return null;
+  const types = [...new Set((snap.equipment ?? []).map((e) => e.sizeType))];
+  const lines = (types.length ? types : [undefined]).flatMap((t) =>
+    emptiesFor(current, carrier, t).map((x) => `${x.count} × ${t ? sizeTypeLabel(t) : "empties"} at ${x.terminal ? TERMINAL_LABELS[x.terminal] : "the port"}`),
+  );
+  return (
+    <p className="small">
+      {lines.length ? (
+        <>
+          {carrierName(carrier)} empties at the port now: {lines.join(", ")}.{" "}
+        </>
+      ) : (
+        <>No {carrierName(carrier)} empties of this type in the terminal yards right now. </>
+      )}
+      <Link href={`/o/${org}/empties`}>See all empties</Link>
+    </p>
+  );
 }

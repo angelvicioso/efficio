@@ -111,6 +111,16 @@ export function buildMcpServer(deps: McpDeps, user: User): McpServer {
     async (a) => run(() => tools.activity(a)),
   );
   server.registerTool(
+    "empty_availability",
+    {
+      title: "Empties at the port",
+      description: "Empty containers in the terminal yards right now, per ocean carrier, terminal and equipment type (20' standard, 40' high cube, reefer...), with change versus about a day earlier. Use for \"are there Maersk 40' high cubes at Bayport?\".",
+      inputSchema: { organization: org, carrier: z.string().max(40).optional().describe("Carrier name or SCAC.") },
+      annotations: READ_ONLY,
+    },
+    async (a) => run(() => tools.emptyAvailability(a)),
+  );
+  server.registerTool(
     "list_vessels",
     { title: "Vessels", description: "Your bookings grouped by vessel, with departure, next cutoff and your container totals per vessel.", inputSchema: { organization: org }, annotations: READ_ONLY },
     async (a) => run(() => tools.listVessels(a)),

@@ -25,6 +25,7 @@ Read-only tools. Each one answers as the key's user, with that company's excepti
 | `list_exceptions` | What needs attention, with total money owed and at risk |
 | `upcoming_dates` | Calendar dates in a period (default next 14 days) |
 | `list_vessels` | Bookings and container totals per vessel |
+| `empty_availability` | Empties in the terminal yards per carrier and type (S-068); carriers see only their own line |
 | `activity_stats` | Averages and cost over time (S-067): days holding containers (empty out → delivered), days at the terminal, delivery vs cutoff, rolled, estimated detention/chassis/storage; by carrier, vessel, month, trucker or booking |
 
 Times are written in Houston time with the full date ("Sat 2026-12-19 10:00 AM"). Every answer links back to the booking in Efficio.

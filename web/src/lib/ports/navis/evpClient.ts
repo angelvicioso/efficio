@@ -27,6 +27,8 @@ export interface EvpQuery {
   fields?: string[];
   /** Safety cap when following paging cursors. */
   maxPages?: number;
+  /** Called when the cap stopped paging with more records left. */
+  onTruncated?: () => void;
 }
 
 export class EvpError extends Error {
@@ -136,6 +138,7 @@ export class EvpClient {
       retriedAuth = false;
       if (!cursor) break;
     }
+    if (cursor) q.onTruncated?.();
     return results;
   }
 }

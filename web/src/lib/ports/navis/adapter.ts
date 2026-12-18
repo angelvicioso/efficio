@@ -1,6 +1,7 @@
 import type { BookingRef, PortAdapter } from "../adapter";
 import type { Container, ContainerStage, EquipmentLine, MovedContainer, PortBookingSnapshot } from "@/lib/domain/types";
 import { EvpClient } from "./evpClient";
+import { aggregateEmpties, type EmptyAvailability, type EmptyUnit } from "@/lib/domain/empties";
 import { fetchVesselVisit, lineDates, terminalFor, toIso, type LineDates } from "./vesselVisits";
 
 /**
@@ -60,6 +61,8 @@ export interface N4Unit {
   reefer?: { isPowered?: boolean | null; reeferRequirement?: { rfreqTempRequiredC?: number | null } | null } | null;
   isHazardous?: boolean | null;
   lastKnownPosition?: { posName?: string | null } | null;
+  facility?: string | null;
+  facilityId?: string | null;
   unitId?: string | null;
   freightKind?: string | null;
   category?: string | null;
@@ -333,11 +336,44 @@ function trimmedRaw(b: N4Booking, visit: Record<string, unknown> | null, units: 
   };
 }
 
+/**
+ * Port Houston's own 3-letter line codes → carrier SCAC (S-068). Units carry the line code;
+ * bookings carry both. To verify with the connection check: unknown codes are shown as they are.
+ */
+export const LINE_SCAC: Record<string, string> = { MAE: "MAEU", MSC: "MSCU", HLC: "HLCU", HAP: "HLCU", CMA: "CMDU", ONE: "ONEY", EVG: "EGLV", COS: "COSU", YML: "YMLU", ZIM: "ZIMU", HMM: "HDMU" };
+
+/** How many pages of empties one reading may fetch. */
+export const EMPTY_MAX_PAGES = 60;
+
+/** One N4 unit as an empty available (or held) at a terminal, or null if it isn't one. */
+export function emptyUnitOf(u: N4Unit): EmptyUnit | null {
+  if ((u.freightKind ?? "").toUpperCase() !== "MTY") return null;
+  const n = Number(/^S(\d{2})/.exec(u.transitState ?? "")?.[1]);
+  if (n !== 40) return null; // S40 = in the yard; inbound, departing and gone don't count
+  const code = (u.line ?? "").trim().toUpperCase();
+  if (!code) return null;
+  const facility = [u.facility, u.facilityId, (u as { ufvFacility?: unknown }).ufvFacility].find((x): x is string => typeof x === "string");
+  const stopped = !!(u.stopFlags?.stoppedRoad || u.impediments?.impedimentRoad);
+  return { line: LINE_SCAC[code] ?? code, sizeType: (u.eqtypeId ?? "").trim(), terminal: terminalFor(facility), onHold: stopped };
+}
+
 export class NavisPortHoustonAdapter implements PortAdapter {
   readonly source = "navis-evp";
   readonly displayName = "Port Houston (live, Navis N4)";
 
   constructor(private readonly client: EvpClient = EvpClient.fromEnv()) {}
+
+  async emptyAvailability(): Promise<EmptyAvailability> {
+    let complete = true;
+    const all = await this.client.query<N4Unit>("inventory/units", {
+      predicate: "freightKind=MTY",
+      fields: ["unitId", "freightKind", "transitState", "line", "eqtypeId", "facility", "facilityId", "stopFlags", "impediments"],
+      maxPages: EMPTY_MAX_PAGES,
+      onTruncated: () => (complete = false),
+    });
+    const units = all.map(emptyUnitOf).filter((x): x is EmptyUnit => x !== null);
+    return { source: this.source, fetchedAt: new Date().toISOString(), complete, terminals: aggregateEmpties(units) };
+  }
 
   async findCarriers(bookingNumber: string): Promise<string[]> {
     const number = bookingNumber.trim().toUpperCase();

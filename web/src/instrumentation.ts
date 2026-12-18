@@ -22,6 +22,9 @@ export async function register() {
     const started = Date.now();
     const { refreshed, skipped } = await bookingService().refreshDue();
     console.log(`[refresh] ${refreshed} booking(s) refreshed, ${skipped} finished skipped, in ${Date.now() - started} ms`);
+    // Empty containers per carrier, at most every 30 minutes (S-068).
+    const { emptiesService } = await import("./lib/service");
+    await emptiesService().refreshIfStale();
     // Morning summaries go out on the first run after 7 AM Houston time (D-037).
     const summaries = await notificationService().sendDailySummaries();
     if (summaries) console.log(`[email] daily summary sent to ${summaries} compan${summaries === 1 ? "y" : "ies"}`);

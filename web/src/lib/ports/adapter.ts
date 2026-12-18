@@ -1,4 +1,5 @@
 import type { PortBookingSnapshot } from "@/lib/domain/types";
+import type { EmptyAvailability } from "@/lib/domain/empties";
 
 /** What identifies a booking: the carrier that issued it plus its number (D-015). */
 export interface BookingRef {
@@ -21,6 +22,8 @@ export interface PortAdapter {
    * don't have to pick the carrier (D-033). Empty when the port doesn't have the booking yet.
    */
   findCarriers(bookingNumber: string): Promise<string[]>;
+  /** Empty containers at the terminals per carrier (S-068), if this source has them. */
+  emptyAvailability?(): Promise<EmptyAvailability>;
 }
 
 /** Raised when an adapter can't serve a request yet, e.g. endpoints still unconfirmed. */
