@@ -1,0 +1,127 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { z } from "zod";
+import type { User } from "@/lib/auth/accounts";
+import type { ApiTokenService } from "@/lib/auth/apiTokens";
+import { EfficioTools, ToolInputError, type McpDeps } from "./efficioTools";
+
+/**
+ * Efficio's MCP server (S-066, D-045): lets a user's AI assistant (Claude, ChatGPT, Cursor...)
+ * answer questions about their bookings. Stateless Streamable HTTP at /api/mcp, read-only,
+ * authenticated with a personal access key (Authorization: Bearer efc_...).
+ */
+const INSTRUCTIONS = `Efficio tracks ocean export bookings at Port Houston with live terminal data.
+All times are Houston local time (America/Chicago). "Already owed" money is charges adding up now;
+"at risk" is what could be charged if the booking's critical problems aren't fixed. Data is the
+latest the port reported (see port_data_checked). Efficio is read-only from here: to track, refresh
+or remove bookings, use the efficio_link. Don't guess booking numbers; list them first.`;
+
+const org = z.string().max(80).optional().describe("Organization slug. Leave out unless you are a super admin (see list_organizations).");
+const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+
+export function buildMcpServer(deps: McpDeps, user: User): McpServer {
+  const tools = new EfficioTools(deps, user);
+  const server = new McpServer({ name: "efficio", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const run = (fn: () => unknown) => {
+    try {
+      return { content: [{ type: "text" as const, text: JSON.stringify(fn(), null, 1) }] };
+    } catch (e) {
+      if (e instanceof ToolInputError) return { content: [{ type: "text" as const, text: e.message }], isError: true };
+      throw e;
+    }
+  };
+
+  server.registerTool(
+    "list_organizations",
+    { title: "Your organizations", description: "The companies you can ask about in Efficio.", inputSchema: {}, annotations: READ_ONLY },
+    async () => run(() => tools.listOrganizations()),
+  );
+  server.registerTool(
+    "list_bookings",
+    {
+      title: "List bookings",
+      description:
+        "Bookings your company tracks, most urgent first: vessel, cutoffs, container counts (picked up, delivered, loaded), exceptions and money at risk. Filter by booking number, carrier, vessel or needs_attention.",
+      inputSchema: {
+        organization: org,
+        needs_attention: z.boolean().optional().describe("Only bookings with an exception."),
+        search: z.string().max(40).optional().describe("Part of a booking number."),
+        carrier: z.string().max(40).optional().describe("Carrier name or SCAC, e.g. Maersk or MAEU."),
+        vessel: z.string().max(60).optional().describe("Part of a vessel name."),
+        limit: z.number().int().min(1).max(200).optional().describe("Default 50."),
+      },
+      annotations: READ_ONLY,
+    },
+    async (a) => run(() => tools.listBookings(a)),
+  );
+  server.registerTool(
+    "get_booking",
+    {
+      title: "Booking details",
+      description:
+        "Everything Efficio knows about one booking: dates and cutoffs, each container (picked up, delivered, loaded, holds, VGM, storage free time, rolled), containers moved to another booking, exceptions, money breakdown and the carrier's tracking link.",
+      inputSchema: { booking_number: z.string().min(1).max(40), organization: org },
+      annotations: READ_ONLY,
+    },
+    async (a) => run(() => tools.getBooking(a)),
+  );
+  server.registerTool(
+    "list_exceptions",
+    {
+      title: "What needs attention",
+      description: "Bookings with problems (empties not picked up, not delivered before cutoff, holds, no VGM, rolled, storage, detention...), most urgent first, with total money owed and at risk.",
+      inputSchema: { organization: org },
+      annotations: READ_ONLY,
+    },
+    async (a) => run(() => tools.listExceptions(a)),
+  );
+  server.registerTool(
+    "upcoming_dates",
+    {
+      title: "Upcoming dates",
+      description: "Key dates in a period: receiving opens, cargo/reefer/hazmat cutoffs, vessel departures, storage free time ending, detention starting. Default: the next 14 days.",
+      inputSchema: {
+        organization: org,
+        days: z.number().int().min(1).max(90).optional(),
+        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Start day, YYYY-MM-DD (Houston). Default today."),
+      },
+      annotations: READ_ONLY,
+    },
+    async (a) => run(() => tools.upcomingDates(a)),
+  );
+  server.registerTool(
+    "list_vessels",
+    { title: "Vessels", description: "Your bookings grouped by vessel, with departure, next cutoff and your container totals per vessel.", inputSchema: { organization: org }, annotations: READ_ONLY },
+    async (a) => run(() => tools.listVessels(a)),
+  );
+  return server;
+}
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+
+/** Handles one HTTP request to /api/mcp. */
+export async function handleMcpRequest(req: Request, deps: McpDeps, tokens: ApiTokenService): Promise<Response> {
+  const auth = req.headers.get("authorization") ?? "";
+  const token = /^Bearer\s+(.+)$/i.exec(auth)?.[1]?.trim();
+  const user = tokens.authenticate(token, deps.accounts);
+  if (!user) {
+    return json(
+      401,
+      { jsonrpc: "2.0", error: { code: -32001, message: "Missing or invalid Efficio access key. Create one in Efficio under Your account → AI assistants." }, id: null },
+      { "www-authenticate": 'Bearer realm="efficio"' },
+    );
+  }
+  if (req.method !== "POST") {
+    // Stateless server: no server-initiated stream (GET) and no sessions to close (DELETE).
+    return json(405, { jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }, { allow: "POST" });
+  }
+  const server = buildMcpServer(deps, user);
+  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  await server.connect(transport);
+  try {
+    return await transport.handleRequest(req);
+  } finally {
+    void server.close();
+  }
+}

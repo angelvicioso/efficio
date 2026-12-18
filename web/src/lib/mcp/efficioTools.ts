@@ -1,0 +1,283 @@
+import type { AccountService, Organization, User } from "@/lib/auth/accounts";
+import { canAccessOrg } from "@/lib/auth/permissions";
+import type { BookingService, TrackedBooking } from "@/lib/bookings";
+import type { RatesService } from "@/lib/ratesService";
+import type { ExceptionSettingsService } from "@/lib/exceptionSettingsService";
+import { attentionRank, bookingExceptions, worstSeverity, type ExceptionOptions } from "@/lib/domain/exceptions";
+import { bookingExposure, totalExposure } from "@/lib/domain/exposure";
+import { containerProgress } from "@/lib/domain/containers";
+import { cargoCutoff, receivingStatus } from "@/lib/domain/status";
+import { groupByVessel } from "@/lib/domain/vessels";
+import { carrierName, carrierTrackingLink } from "@/lib/domain/carriers";
+import { CALENDAR_KINDS, calendarEvents, houstonDay } from "@/lib/domain/calendar";
+import { CONTAINER_STAGE_LABELS, TERMINAL_LABELS, sizeTypeLabel, type Container } from "@/lib/domain/types";
+import type { Rates } from "@/lib/domain/rates";
+
+/**
+ * What an AI assistant can ask Efficio over MCP (S-066). Read-only, and always as the key's
+ * user: the same organizations, bookings and numbers they see in the app (P-001, R-017).
+ * Each function returns plain data; the MCP server turns it into tool results.
+ */
+export interface McpDeps {
+  accounts: AccountService;
+  bookings: BookingService;
+  rates: RatesService;
+  exceptionSettings: ExceptionSettingsService;
+  /** Public address, for links back into Efficio. */
+  linkBase: string;
+  now?: () => Date;
+}
+
+/** A problem worth telling the assistant about in words (wrong org, unknown booking). */
+export class ToolInputError extends Error {}
+
+const parts = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "numeric",
+  minute: "2-digit",
+  weekday: "short",
+});
+
+/** "Sat 2026-12-19 10:00 AM": Houston time, unambiguous for a model to read. */
+export function houstonTime(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const p = Object.fromEntries(parts.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return `${p.weekday} ${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} ${p.dayPeriod}`;
+}
+
+export class EfficioTools {
+  constructor(
+    private readonly deps: McpDeps,
+    private readonly user: User,
+  ) {}
+
+  private now(): Date {
+    return this.deps.now?.() ?? new Date();
+  }
+
+  /** The organizations this user may ask about. */
+  organizations(): Organization[] {
+    if (this.user.isSuperAdmin) return this.deps.accounts.listOrganizations().filter((o) => !o.deactivatedAt);
+    const own = this.user.orgId === null ? null : this.deps.accounts.getOrganization(this.user.orgId);
+    return own && !own.deactivatedAt ? [own] : [];
+  }
+
+  /** The org a tool call is about: the user's own, or the one named (super admins must name one). */
+  resolveOrg(slug?: string | null): Organization {
+    const wanted = slug?.trim().toLowerCase();
+    if (!wanted) {
+      const mine = this.organizations();
+      if (!this.user.isSuperAdmin && mine.length === 1) return mine[0];
+      throw new ToolInputError("Say which organization: pass its slug from list_organizations.");
+    }
+    const org = this.deps.accounts.getOrganizationBySlug(wanted);
+    // Unknown and forbidden look the same, so slugs can't be probed.
+    if (!org || org.deactivatedAt || !canAccessOrg(this.user, org)) {
+      throw new ToolInputError(`No organization "${wanted}" that you can see. Use list_organizations.`);
+    }
+    return org;
+  }
+
+  private context(slug?: string | null) {
+    const org = this.resolveOrg(slug);
+    const ex: ExceptionOptions = this.deps.exceptionSettings.forOrg(org.id);
+    // Carriers don't get money at risk in the app either (D-040).
+    const rates: Rates | null = org.type === "ocean_carrier" ? null : this.deps.rates.forOrg(org.id);
+    return { org, ex, rates, list: this.deps.bookings.list(org) };
+  }
+
+  private link(org: Organization, path = ""): string {
+    return `${this.deps.linkBase.replace(/\/$/, "")}/o/${org.slug}${path}`;
+  }
+
+  private summary(org: Organization, b: TrackedBooking, ex: ExceptionOptions, rates: Rates | null) {
+    const now = this.now();
+    const snap = b.latest?.data ?? null;
+    const p = containerProgress(snap);
+    const exposure = rates ? bookingExposure(b, rates, now, ex) : null;
+    return {
+      booking_number: b.bookingNumber,
+      carrier: `${carrierName(b.carrierCode)} (${b.carrierCode})`,
+      on_file_at_terminal: snap?.onFile ?? false,
+      status: snap ? receivingStatus(snap, now).label : "Waiting for port data",
+      vessel: snap?.vesselVisit ? `${snap.vesselVisit.vesselName}${snap.vesselVisit.voyage ? ` / ${snap.vesselVisit.voyage}` : ""}` : null,
+      terminal: snap?.terminal ? TERMINAL_LABELS[snap.terminal] : null,
+      receiving_opens: houstonTime(snap?.receivingOpensAt),
+      cargo_cutoff: houstonTime(snap ? cargoCutoff(snap) : null),
+      vessel_departs: houstonTime(snap?.vesselVisit?.etd),
+      containers: { booked: p.booked, picked_up_empty: p.pickedUp, delivered_to_terminal: p.atTerminal, loaded_on_vessel: p.loaded },
+      exceptions: bookingExceptions(b, now, ex).map((e) => ({ severity: e.severity, issue: e.title, detail: e.detail })),
+      ...(exposure && (exposure.accrued || exposure.atRisk)
+        ? { money_usd: { already_owed: Math.round(exposure.accrued), at_risk: Math.round(exposure.atRisk) } }
+        : {}),
+      port_data_checked: houstonTime(b.latest?.fetchedAt),
+      ...(b.latest?.error ? { port_error: b.latest.error } : {}),
+      efficio_link: this.link(org, `/bookings/${b.id}`),
+    };
+  }
+
+  listOrganizations() {
+    return {
+      organizations: this.organizations().map((o) => ({ slug: o.slug, name: o.name, type: o.type })),
+      ...(this.user.isSuperAdmin ? { note: "You are a super admin: pass an organization slug to the other tools." } : {}),
+    };
+  }
+
+  listBookings(input: { organization?: string; needs_attention?: boolean; search?: string; carrier?: string; vessel?: string; limit?: number }) {
+    const { org, ex, rates, list } = this.context(input.organization);
+    const now = this.now();
+    const q = (s?: string) => s?.trim().toLowerCase() || null;
+    const search = q(input.search);
+    const carrier = q(input.carrier);
+    const vessel = q(input.vessel);
+    const matches = list.filter((b) => {
+      const snap = b.latest?.data;
+      if (search && !b.bookingNumber.toLowerCase().includes(search)) return false;
+      if (carrier && !`${b.carrierCode} ${carrierName(b.carrierCode)}`.toLowerCase().includes(carrier)) return false;
+      if (vessel && !(snap?.vesselVisit?.vesselName ?? "").toLowerCase().includes(vessel)) return false;
+      if (input.needs_attention && !worstSeverity(bookingExceptions(b, now, ex))) return false;
+      return true;
+    });
+    matches.sort((a, b) => attentionRank(a, now, ex) - attentionRank(b, now, ex) || a.bookingNumber.localeCompare(b.bookingNumber));
+    const limit = Math.min(Math.max(input.limit ?? 50, 1), 200);
+    return {
+      organization: org.name,
+      total_tracked: list.length,
+      matching: matches.length,
+      ...(matches.length > limit ? { showing: limit, note: "Narrow with search, carrier, vessel or needs_attention to see the rest." } : {}),
+      bookings: matches.slice(0, limit).map((b) => this.summary(org, b, ex, rates)),
+    };
+  }
+
+  getBooking(input: { booking_number: string; organization?: string }) {
+    const { org, ex, rates, list } = this.context(input.organization);
+    const wanted = input.booking_number.trim().toUpperCase();
+    const found = list.filter((b) => b.bookingNumber.toUpperCase() === wanted);
+    if (found.length === 0) {
+      throw new ToolInputError(`${org.name} isn't tracking booking ${wanted}. Use list_bookings to see tracked bookings.`);
+    }
+    const now = this.now();
+    return {
+      organization: org.name,
+      bookings: found.map((b) => {
+        const snap = b.latest?.data ?? null;
+        const exposure = rates ? bookingExposure(b, rates, now, ex) : null;
+        const tracking = carrierTrackingLink(b.carrierCode, b.bookingNumber);
+        return {
+          ...this.summary(org, b, ex, rates),
+          booked_equipment: (snap?.equipment ?? []).map((e) => `${e.quantity} × ${sizeTypeLabel(e.sizeType)} (${e.sizeType})`),
+          all_cutoffs: (snap?.cutoffs ?? []).map((c) => ({ kind: c.kind, at: houstonTime(c.at) })),
+          vessel_progress: snap?.vesselProgress
+            ? {
+                phase: snap.vesselProgress.phase,
+                arrived: houstonTime(snap.vesselProgress.arrivedAt),
+                departed: houstonTime(snap.vesselProgress.departedAt),
+                berth: snap.vesselProgress.berth,
+              }
+            : null,
+          late_gate: snap?.lateGate ?? [],
+          container_list: (snap?.containers ?? []).map((c) => this.container(c, snap?.vesselVisit?.id ?? null)),
+          ...(snap?.movedOff?.length
+            ? {
+                moved_to_another_booking: snap.movedOff.map((c) => ({
+                  container: c.number,
+                  picked_up_under_this_booking: houstonTime(c.emptyPickedUpAt),
+                  on_other_booking_since: houstonTime(c.seenOnOtherBookingAt),
+                  note: "Not counted on this booking.",
+                })),
+              }
+            : {}),
+          ...(exposure && exposure.lines.length
+            ? { money_breakdown_usd: exposure.lines.map((l) => ({ type: l.kind === "accrued" ? "already owed" : "at risk", item: l.label, amount: Math.round(l.amount * 100) / 100, how: l.formula })) }
+            : {}),
+          ...(tracking ? { carrier_tracking_link: tracking.url } : {}),
+        };
+      }),
+    };
+  }
+
+  private container(c: Container, bookedVessel: string | null) {
+    const rolled = c.plannedVessel && bookedVessel && c.plannedVessel.id !== bookedVessel && c.stage !== "LOADED_ON_VESSEL";
+    return {
+      number: c.number,
+      type: sizeTypeLabel(c.sizeType) || c.sizeType || null,
+      stage: CONTAINER_STAGE_LABELS[c.stage],
+      empty_picked_up: houstonTime(c.emptyPickedUpAt),
+      delivered_full: houstonTime(c.fullGateInAt),
+      loaded: houstonTime(c.loadedAt),
+      ...(c.holds?.length ? { holds: c.holds } : {}),
+      ...(c.vgmVerifiedAt !== undefined ? { vgm_submitted: c.vgmVerifiedAt ? houstonTime(c.vgmVerifiedAt) : "not submitted" } : {}),
+      ...(rolled ? { rolled_to_vessel: c.plannedVessel!.name ?? c.plannedVessel!.id } : {}),
+      ...(c.lastFreeDay ? { storage_free_until: houstonTime(c.lastFreeDay) } : {}),
+      ...(c.reefer ? { reefer: c.reefer } : {}),
+      ...(c.hazardous ? { hazardous: true } : {}),
+      ...(c.trucker ? { trucker: c.trucker } : {}),
+      ...(c.yardPosition ? { yard_position: c.yardPosition } : {}),
+      ...(c.bookingUnconfirmed ? { note: "The port can't yet confirm this container is still on this booking." } : {}),
+    };
+  }
+
+  listExceptions(input: { organization?: string }) {
+    const { org, ex, rates, list } = this.context(input.organization);
+    const now = this.now();
+    const flagged = list
+      .map((b) => ({ b, exceptions: bookingExceptions(b, now, ex) }))
+      .filter((x) => x.exceptions.length > 0)
+      .sort((a, b) => attentionRank(a.b, now, ex) - attentionRank(b.b, now, ex));
+    const money = rates ? totalExposure(list, rates, now, ex) : null;
+    return {
+      organization: org.name,
+      bookings_tracked: list.length,
+      bookings_needing_attention: flagged.length,
+      critical: flagged.filter((x) => worstSeverity(x.exceptions) === "critical").length,
+      ...(money ? { money_usd: { already_owed: Math.round(money.accrued), at_risk: Math.round(money.atRisk) } } : {}),
+      note: "Thresholds come from this company's Preferences → Exceptions.",
+      bookings: flagged.map((x) => this.summary(org, x.b, ex, rates)),
+    };
+  }
+
+  upcomingDates(input: { organization?: string; days?: number; from?: string }) {
+    const { org, ex, list } = this.context(input.organization);
+    const now = this.now();
+    const days = Math.min(Math.max(Math.round(input.days ?? 14), 1), 90);
+    const from = input.from && /^\d{4}-\d{2}-\d{2}$/.test(input.from) ? input.from : houstonDay(now);
+    const end = new Date(Date.parse(`${from}T12:00:00Z`) + (days - 1) * 86_400_000).toISOString().slice(0, 10);
+    const events = calendarEvents(list, now, ex).filter((e) => e.day >= from && e.day <= end);
+    return {
+      organization: org.name,
+      from,
+      to: end,
+      dates: events.map((e) => ({
+        when: houstonTime(e.at),
+        what: CALENDAR_KINDS[e.kind].label,
+        vessel: e.vesselName,
+        bookings: e.bookings.map((b) => (b.containers ? `${b.bookingNumber} (${b.containers} container${b.containers === 1 ? "" : "s"})` : b.bookingNumber)),
+        ...(e.severity ? { attention: e.severity } : {}),
+      })),
+      calendar_link: this.link(org, "/calendar"),
+    };
+  }
+
+  listVessels(input: { organization?: string }) {
+    const { org, ex, list } = this.context(input.organization);
+    const now = this.now();
+    const { vessels, unassigned } = groupByVessel(list, now);
+    return {
+      organization: org.name,
+      vessels: vessels.map((v) => ({
+        vessel: v.vesselName,
+        terminal: v.terminal ? TERMINAL_LABELS[v.terminal] : null,
+        arrives: houstonTime(v.eta),
+        departs: houstonTime(v.etd),
+        next_cargo_cutoff: v.nextCutoff ? houstonTime(v.nextCutoff.at) : null,
+        your_bookings: v.bookings.map((b) => b.bookingNumber),
+        your_containers: { booked: v.containers.booked, picked_up_empty: v.containers.pickedUp, delivered_to_terminal: v.containers.atTerminal, loaded_on_vessel: v.containers.loaded },
+        bookings_needing_attention: v.bookings.filter((b) => worstSeverity(bookingExceptions(b, now, ex))).length,
+      })),
+      not_on_a_vessel_yet: unassigned.map((b) => b.bookingNumber),
+    };
+  }
+}

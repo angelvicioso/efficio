@@ -7,6 +7,7 @@ import { getPortAdapter } from "./ports";
 import { publicBaseUrl } from "./publicUrl";
 import { RatesService } from "./ratesService";
 import { ExceptionSettingsService } from "./exceptionSettingsService";
+import { ApiTokenService } from "./auth/apiTokens";
 
 let bookings: BookingService | null = null;
 let accounts: AccountService | null = null;
@@ -24,6 +25,12 @@ let exceptionSettings: ExceptionSettingsService | null = null;
 export function exceptionSettingsService(): ExceptionSettingsService {
   exceptionSettings ??= new ExceptionSettingsService(getDb());
   return exceptionSettings;
+}
+
+let apiTokens: ApiTokenService | null = null;
+export function apiTokenService(): ApiTokenService {
+  apiTokens ??= new ApiTokenService(getDb());
+  return apiTokens;
 }
 
 export function linkBase(): string {

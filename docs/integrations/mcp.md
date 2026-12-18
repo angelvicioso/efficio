@@ -1,0 +1,36 @@
+# Efficio for AI assistants (MCP)
+
+Story S-066 · Decision D-045 · Risk R-028 · Question Q-047
+
+Customers can connect an AI assistant (Claude, ChatGPT, Cursor, VS Code...) to Efficio and ask about their bookings in plain words: "what needs attention this week?", "where are the containers on HOU1003?", "how much detention are we paying?".
+
+## How a customer connects
+
+1. In Efficio: **Your account → AI assistants → Create access key**. The key (`efc_…`) is shown once, with copy-paste setup for their app.
+2. Add the server in their app:
+   - **Claude Code:** `claude mcp add --transport http efficio https://<efficio>/api/mcp --header "Authorization: Bearer efc_…"`
+   - **Cursor / VS Code / other apps with an MCP JSON config:** `url` + `headers.Authorization`.
+   - **Claude Desktop:** through `npx mcp-remote` (needs Node.js). The setup text on the account page has the exact config.
+   - **Claude.ai and ChatGPT web connectors:** not yet. They need an OAuth sign-in, see Q-047.
+
+## What it can do
+
+Read-only tools. Each one answers as the key's user, with that company's exception preferences and rates:
+
+| Tool | Answers |
+|---|---|
+| `list_organizations` | Which company (super admins: all companies) |
+| `list_bookings` | Tracked bookings, most urgent first; filters: booking number, carrier, vessel, needs attention |
+| `get_booking` | One booking: dates, every container, holds, VGM, storage, rolled, moved containers, money breakdown, carrier tracking link |
+| `list_exceptions` | What needs attention, with total money owed and at risk |
+| `upcoming_dates` | Calendar dates in a period (default next 14 days) |
+| `list_vessels` | Bookings and container totals per vessel |
+
+Times are written in Houston time with the full date ("Sat 2026-12-19 10:00 AM"). Every answer links back to the booking in Efficio.
+
+## Safety
+
+- **Same access as the app:** a key sees exactly what its user sees. It never sees other companies' bookings (P-001, R-017), and carriers don't get money figures. Unknown and forbidden bookings or organizations get the same answer, so nothing can be probed.
+- **Read-only:** no tool changes anything.
+- **Keys:** stored only as a hash and shown once. At most 10 per person. The owner can revoke them, and the page shows when each was last used. A key stops working when its user is disabled or the company is deactivated.
+- **Technical:** stateless Streamable HTTP at `/api/mcp`, JSON responses, official MCP TypeScript SDK.

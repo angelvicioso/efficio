@@ -107,3 +107,33 @@ export async function setMyEmailAlertsAction(formData: FormData): Promise<void> 
   const { revalidatePath } = await import("next/cache");
   revalidatePath("/account");
 }
+
+/** S-066: a new access key for an AI assistant. The key is shown once, with setup steps. */
+export async function createApiTokenAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const { requireUser, baseUrl } = await import("@/lib/auth/session");
+  const { apiTokenService } = await import("@/lib/service");
+  const { mcpSetup } = await import("@/lib/mcp/setup");
+  const user = await requireUser();
+  try {
+    const { token, info } = apiTokenService().create(user.id, String(formData.get("name") ?? ""));
+    const { revalidatePath } = await import("next/cache");
+    revalidatePath("/account");
+    return {
+      message: `Key "${info.name}" created. Copy it now: Efficio won't show it again.`,
+      secret: token,
+      details: mcpSetup(`${await baseUrl()}/api/mcp`, token),
+      detailsCopyLabel: "Copy setup steps",
+    };
+  } catch (e) {
+    return { error: message(e) };
+  }
+}
+
+export async function revokeApiTokenAction(formData: FormData): Promise<void> {
+  const { requireUser } = await import("@/lib/auth/session");
+  const { apiTokenService } = await import("@/lib/service");
+  const user = await requireUser();
+  apiTokenService().revoke(user.id, Number(formData.get("id")));
+  const { revalidatePath } = await import("next/cache");
+  revalidatePath("/account");
+}

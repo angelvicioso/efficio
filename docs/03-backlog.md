@@ -59,6 +59,7 @@ Stories are **Draft** until their blocking questions are answered and acceptance
 | S-063 | As an **org admin**, I want to **set when each exception shows** (hours before the cutoff, thresholds, on/off), so my team sees risk on our own timeline. | — | **Built** (D-042) |
 | S-064 | As an **exporter**, I want Efficio to **confirm each container still belongs to my booking**, so a container the carrier moved to another booking doesn't inflate my counts or raise false alarms. | — | **Built** (D-043). Verify with a real moved container (Q-046) |
 | S-065 | As an **exporter**, I want a **calendar of my bookings' key dates** (receiving, cutoffs, departures, free time, detention), so I can plan trucks and deliveries by day. | — | **Built** (D-044) |
+| S-066 | As an **exporter**, I want to **connect my AI assistant to Efficio** and ask about my bookings in plain words, so I get answers without clicking through screens. | — | **Built** (D-045). Claude.ai / ChatGPT web connectors need OAuth (Q-047) |
 
 ### E-04 · Multi-party collaboration (P-001)
 | ID | Story | Blocked by | Status |

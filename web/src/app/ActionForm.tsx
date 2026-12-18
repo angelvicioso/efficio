@@ -7,8 +7,12 @@ export interface FormState {
   error?: string | null;
   message?: string | null;
   link?: string | null;
+  /** A secret shown once with a Copy button, e.g. a new access key. */
+  secret?: string | null;
   /** Preformatted text to show below the form, e.g. a diagnostic report. */
   details?: string | null;
+  /** Label for the details' Copy button. */
+  detailsCopyLabel?: string | null;
   /** Grouped results, e.g. what happened to each booking number in a batch. */
   groups?: ResultGroup[] | null;
 }
@@ -65,17 +69,18 @@ export function ActionForm({
       )}
       {state.message && <p className="form-message">{state.message}</p>}
       {state.link && <CopyLink link={state.link} />}
-      {state.details && <DetailsOutput text={state.details} />}
+      {state.secret && <CopyLink link={state.secret} label="Access key" />}
+      {state.details && <DetailsOutput text={state.details} copyLabel={state.detailsCopyLabel ?? "Copy report"} />}
       {state.groups && state.groups.length > 0 && <ResultGroups groups={state.groups} />}
     </form>
   );
 }
 
-function CopyLink({ link }: { link: string }) {
+function CopyLink({ link, label = "Invite link" }: { link: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="copy-link">
-      <input readOnly value={link} aria-label="Invite link" onFocus={(e) => e.currentTarget.select()} />
+      <input readOnly value={link} aria-label={label} onFocus={(e) => e.currentTarget.select()} />
       <button
         type="button"
         className="secondary"
@@ -94,7 +99,7 @@ function CopyLink({ link }: { link: string }) {
   );
 }
 
-function DetailsOutput({ text }: { text: string }) {
+function DetailsOutput({ text, copyLabel }: { text: string; copyLabel: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div>
@@ -111,7 +116,7 @@ function DetailsOutput({ text }: { text: string }) {
           }
         }}
       >
-        {copied ? "Copied" : "Copy report"}
+        {copied ? "Copied" : copyLabel}
       </button>
     </div>
   );
