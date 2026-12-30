@@ -17,7 +17,9 @@ const INSTRUCTIONS = `Efficio tracks ocean export bookings at Port Houston with 
 All times are Houston local time (America/Chicago). "Already owed" money is charges adding up now;
 "at risk" is what could be charged if the booking's critical problems aren't fixed. Data is the
 latest the port reported (see port_data_checked). Efficio is read-only from here except track_booking: to refresh
-or remove bookings, use the efficio_link. Don't guess booking numbers; list them first.
+or remove bookings, use the efficio_link. Don't invent booking numbers. When the user gives booking numbers (typed, or from a
+file or photo), call get_booking for each: it looks up untracked ones live from the port. Never answer
+that a booking can't be checked just because the company doesn't track it.
 For averages, trends and costs over time (days holding containers, detention spend, by carrier or
 month), use activity_stats and mention its notes when they matter (estimates, tracked bookings only).
 For a booking the company doesn't track, use lookup_booking (one-off, live, not saved). Afterwards,
@@ -50,7 +52,7 @@ export function buildMcpServer(deps: McpDeps, user: User, scope: string = "effic
     {
       title: "List bookings",
       description:
-        "Bookings your company tracks, most urgent first: vessel, cutoffs, container counts (picked up, delivered, loaded), exceptions and money at risk. Filter by booking number, carrier, vessel or needs_attention.",
+        "Bookings your company tracks, most urgent first (for any other booking number, use get_booking or lookup_booking, which look it up live): vessel, cutoffs, container counts (picked up, delivered, loaded), exceptions and money at risk. Filter by booking number, carrier, vessel or needs_attention.",
       inputSchema: {
         organization: org,
         needs_attention: z.boolean().optional().describe("Only bookings with an exception."),
@@ -68,7 +70,7 @@ export function buildMcpServer(deps: McpDeps, user: User, scope: string = "effic
     {
       title: "Booking details",
       description:
-        "Everything Efficio knows about one booking: dates and cutoffs, each container (picked up, delivered, loaded, holds, VGM, storage free time, rolled), containers moved to another booking, exceptions, money breakdown and the carrier's tracking link.",
+        "Details of any booking at Port Houston: dates and cutoffs, each container (picked up, delivered, loaded, holds, VGM, storage free time, rolled), containers moved to another booking, exceptions, money breakdown and the carrier's tracking link. Works for bookings the company doesn't track too: those are looked up live from the port (not saved, no money figures, 20 per hour), and the answer says so and offers to track them.",
       inputSchema: { booking_number: z.string().min(1).max(40), organization: org },
       annotations: READ_ONLY,
     },

@@ -155,14 +155,14 @@ export class EfficioTools {
     };
   }
 
-  getBooking(input: { booking_number: string; organization?: string }) {
+  async getBooking(input: { booking_number: string; organization?: string }) {
     const { org, ex, rates, list } = this.context(input.organization);
     const wanted = input.booking_number.trim().toUpperCase();
     const found = list.filter((b) => b.bookingNumber.toUpperCase() === wanted);
-    if (found.length === 0) {
-      throw new ToolInputError(`${org.name} isn't tracking booking ${wanted}. Use list_bookings to see tracked bookings.`);
-    }
-    return { organization: org.name, bookings: found.map((b) => this.detail(org, b, ex, rates)) };
+    // Not tracked: look it up live instead (S-070), so assistants that only know get_booking still
+    // answer. Same limit, log and privacy as lookup_booking.
+    if (found.length === 0) return this.lookupBooking({ booking_number: wanted, organization: org.slug });
+    return { organization: org.name, already_tracked: true, bookings: found.map((b) => this.detail(org, b, ex, rates)) };
   }
 
   private detail(org: Organization, b: TrackedBooking, ex: ExceptionOptions, rates: Rates | null) {

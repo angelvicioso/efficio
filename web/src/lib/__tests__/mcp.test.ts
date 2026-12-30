@@ -124,10 +124,12 @@ describe("MCP server (S-066)", () => {
     const list = await tool(token, "list_bookings");
     expect(list.data.bookings.map((b: { booking_number: string }) => b.booking_number).sort()).toEqual(["HOU1002", "HOU1003"]);
     expect(list.data.bookings[0].efficio_link).toMatch(/^https:\/\/efficio\.test\/o\/acme-exports\/bookings\/\d+$/);
-    // Globex's booking and organization are invisible, and look the same as ones that don't exist.
+    // Globex's booking: a live, one-off look-up (S-070), with nothing from Globex's tracking.
     const other = await tool(token, "get_booking", { booking_number: "HOU1001" });
-    expect(other.isError).toBe(true);
-    expect(other.text).toMatch(/isn't tracking booking HOU1001/);
+    expect(other.data.already_tracked).toBe(false);
+    expect(other.data.looked_up_live).toBe(true);
+    expect(other.data.money_usd).toBeUndefined();
+    expect(other.text).not.toMatch(/globex/i);
     const otherOrg = await tool(token, "list_bookings", { organization: "globex-shipping" });
     expect(otherOrg.isError).toBe(true);
     expect(otherOrg.text).not.toMatch(/Globex Shipping/);
