@@ -180,8 +180,12 @@ describe("login lockout (R-014, D-021)", () => {
     const ctx = await setup(() => t);
     return { ...ctx, advance: (ms: number) => (t = new Date(t.getTime() + ms)) };
   }
-  const tryWrong = (a: AccountService, email: string, n: number) =>
-    Promise.all(Array.from({ length: n }, () => a.authenticate(email, "wrong-password")));
+  // One after another: run together, the attempts can finish in any order, so r[4] might not be the 5th.
+  const tryWrong = async (a: AccountService, email: string, n: number) => {
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(await a.authenticate(email, "wrong-password"));
+    return out;
+  };
 
   it("locks after 5 wrong passwords, even for the right password, for one hour", async () => {
     const { a, advance } = await lockedSetup();

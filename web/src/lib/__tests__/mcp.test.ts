@@ -109,7 +109,7 @@ describe("MCP server (S-066)", () => {
     expect(init.body.result.instructions).toMatch(/Houston local time/);
     const list = await call(token, "tools/list");
     const names = list.body.result.tools.map((t: { name: string }) => t.name).sort();
-    expect(names).toEqual(["activity_stats", "empty_availability", "get_booking", "list_bookings", "list_exceptions", "list_organizations", "list_vessels", "upcoming_dates"]);
+    expect(names).toEqual(["activity_stats", "empty_availability", "get_booking", "list_bookings", "list_exceptions", "list_organizations", "list_vessels", "lookup_booking", "upcoming_dates"]);
     expect(list.body.result.tools.every((t: { annotations?: { readOnlyHint?: boolean } }) => t.annotations?.readOnlyHint)).toBe(true);
   });
 
@@ -180,5 +180,66 @@ describe("MCP server (S-066)", () => {
   it("writes times in Houston time with the date spelled out", () => {
     expect(houstonTime("2026-12-19T16:00:00Z")).toBe("Sat 2026-12-19 10:00 AM");
     expect(houstonTime(null)).toBeNull();
+  });
+});
+
+describe("one-off booking look-ups (S-070)", () => {
+  it("looks up a booking live without tracking it, and links to track it", async () => {
+    const { db, tokens, ann, tool } = await setup();
+    const { token } = tokens.create(ann.id, "ChatGPT");
+    const bookingsBefore = (db.prepare("SELECT COUNT(*) AS n FROM bookings").get() as { n: number }).n;
+    const snapsBefore = (db.prepare("SELECT COUNT(*) AS n FROM snapshots").get() as { n: number }).n;
+    // HOU1001 is tracked by Globex, not Acme.
+    const r = await tool(token, "lookup_booking", { booking_number: "hou1001" });
+    expect(r.isError).toBe(false);
+    expect(r.data.already_tracked).toBe(false);
+    expect(r.data.booking_number).toBe("HOU1001");
+    expect(r.data.container_list.length).toBeGreaterThan(0);
+    expect(r.data.track_in_efficio).toBe("https://efficio.test/o/acme-exports?track=HOU1001&carrier=MSCU");
+    expect(r.data.efficio_link).toBeUndefined();
+    expect(r.data.money_usd).toBeUndefined();
+    expect(r.data.money_breakdown_usd).toBeUndefined();
+    // Nothing reveals that Globex tracks it.
+    expect(r.text).not.toMatch(/globex/i);
+    // Nothing stored about the booking; one log line.
+    expect((db.prepare("SELECT COUNT(*) AS n FROM bookings").get() as { n: number }).n).toBe(bookingsBefore);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM snapshots").get() as { n: number }).n).toBe(snapsBefore);
+    expect(db.prepare("SELECT user_id, booking_number, carrier_code, found FROM booking_lookups").all()).toEqual([
+      { user_id: ann.id, booking_number: "HOU1001", carrier_code: "MSCU", found: 1 },
+    ]);
+  });
+
+  it("answers tracked bookings from Efficio, without a port call or a log line", async () => {
+    const { db, tokens, ann, tool } = await setup();
+    const { token } = tokens.create(ann.id, "ChatGPT");
+    const r = await tool(token, "lookup_booking", { booking_number: "HOU1002" });
+    expect(r.data.already_tracked).toBe(true);
+    expect(r.data.bookings[0].efficio_link).toContain("/o/acme-exports/bookings/");
+    expect((db.prepare("SELECT COUNT(*) AS n FROM booking_lookups").get() as { n: number }).n).toBe(0);
+  });
+
+  it("allows 20 look-ups an hour per person", async () => {
+    const { tokens, ann, gia, tool } = await setup();
+    const { token } = tokens.create(ann.id, "ChatGPT");
+    for (let i = 0; i < 20; i++) await tool(token, "lookup_booking", { booking_number: "HOU1005" });
+    const blocked = await tool(token, "lookup_booking", { booking_number: "HOU1005" });
+    expect(blocked.isError).toBe(true);
+    expect(blocked.text).toMatch(/20 look-ups in the last hour/);
+    // Someone else isn't affected.
+    const other = tokens.create(gia.id, "ChatGPT").token;
+    expect((await tool(other, "lookup_booking", { booking_number: "HOU1005" })).isError).toBe(false);
+  });
+
+  it("keeps carriers to their own line, and explains unknown bookings", async () => {
+    const { tokens, max, ann, tool } = await setup();
+    const { token } = tokens.create(max.id, "ChatGPT");
+    expect((await tool(token, "lookup_booking", { booking_number: "HOU1001", carrier: "MSCU" })).text).toMatch(/only look up their own/);
+    const own = await tool(token, "lookup_booking", { booking_number: "HOU1006" });
+    expect(own.data.carrier).toBe("Maersk (MAEU)");
+    expect(own.data.track_in_efficio).toContain("/o/maersk-line?track=HOU1006&carrier=MAEU");
+    const annKey = tokens.create(ann.id, "ChatGPT").token;
+    const unknown = await tool(annKey, "lookup_booking", { booking_number: "NOPE9999" });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toMatch(/carrier/i);
   });
 });

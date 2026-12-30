@@ -6,7 +6,7 @@ import path from "node:path";
  * SQLite via Node's built-in driver: no native build step, one file on disk.
  * Fine for a single-server POC; swap for Postgres when we have real users.
  */
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 /**
  * Shared bookings (P-001, D-015): one record per real booking (carrier + number).
@@ -128,6 +128,19 @@ const MIGRATIONS: Record<number, string> = {
       updated_at TEXT NOT NULL,
       PRIMARY KEY (org_id, rate_key)
     );
+  `,
+  // One-off booking look-ups from AI assistants, without tracking (S-070, D-049).
+  14: `
+    CREATE TABLE booking_lookups (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      org_id INTEGER,
+      carrier_code TEXT,
+      booking_number TEXT NOT NULL,
+      found INTEGER NOT NULL,
+      at TEXT NOT NULL
+    );
+    CREATE INDEX booking_lookups_user ON booking_lookups(user_id, at);
   `,
   // OAuth sign-in for AI apps such as ChatGPT (S-069, D-048).
   13: `
@@ -328,6 +341,16 @@ ${BOOKING_TABLES}${LOGIN_ATTEMPTS_TABLE}${PASSWORD_RESETS_TABLE}${EMAIL_TABLES}
     revoked_at TEXT
   );
   CREATE INDEX oauth_grants_user ON oauth_grants(user_id);
+  CREATE TABLE booking_lookups (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    org_id INTEGER,
+    carrier_code TEXT,
+    booking_number TEXT NOT NULL,
+    found INTEGER NOT NULL,
+    at TEXT NOT NULL
+  );
+  CREATE INDEX booking_lookups_user ON booking_lookups(user_id, at);
   CREATE INDEX users_org ON users(org_id);
   CREATE INDEX sessions_user ON sessions(user_id);
 `;

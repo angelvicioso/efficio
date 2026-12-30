@@ -1,6 +1,6 @@
 # Efficio for AI assistants (MCP)
 
-Stories S-066, S-069 · Decisions D-045, D-048 · Risk R-028 · Question Q-047
+Stories S-066, S-069, S-070 · Decisions D-045, D-048, D-049 · Risk R-028 · Question Q-047
 
 Customers can connect an AI assistant (Claude, ChatGPT, Cursor, VS Code...) to Efficio and ask about their bookings in plain words: "what needs attention this week?", "where are the containers on HOU1003?", "how much detention are we paying?", "how many days on average are we holding containers?", "what did detention cost us by carrier last month?".
 
@@ -34,6 +34,7 @@ Read-only tools. Each one answers as the key's user, with that company's excepti
 | `list_organizations` | Which company (super admins: all companies) |
 | `list_bookings` | Tracked bookings, most urgent first; filters: booking number, carrier, vessel, needs attention |
 | `get_booking` | One booking: dates, every container, holds, VGM, storage, rolled, moved containers, money breakdown, carrier tracking link |
+| `lookup_booking` | Any booking, live from the port, **without tracking it** (S-070, D-049). Same details as `get_booking` but no money figures; nothing saved. 20 per person per hour, logged for super admins. Returns a `track_in_efficio` link that opens Bookings with the number filled in. Tracked bookings come back from Efficio instead. |
 | `list_exceptions` | What needs attention, with total money owed and at risk |
 | `upcoming_dates` | Calendar dates in a period (default next 14 days) |
 | `list_vessels` | Bookings and container totals per vessel |

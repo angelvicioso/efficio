@@ -1,6 +1,6 @@
 import type { AccountService, Organization, User } from "@/lib/auth/accounts";
 import { canAccessOrg } from "@/lib/auth/permissions";
-import type { BookingService, TrackedBooking } from "@/lib/bookings";
+import { BookingError, LOOKUP_LIMIT_PER_HOUR, type BookingService, type TrackedBooking } from "@/lib/bookings";
 import type { RatesService } from "@/lib/ratesService";
 import type { ExceptionSettingsService } from "@/lib/exceptionSettingsService";
 import { attentionRank, bookingExceptions, worstSeverity, type ExceptionOptions } from "@/lib/domain/exceptions";
@@ -162,43 +162,84 @@ export class EfficioTools {
     if (found.length === 0) {
       throw new ToolInputError(`${org.name} isn't tracking booking ${wanted}. Use list_bookings to see tracked bookings.`);
     }
+    return { organization: org.name, bookings: found.map((b) => this.detail(org, b, ex, rates)) };
+  }
+
+  private detail(org: Organization, b: TrackedBooking, ex: ExceptionOptions, rates: Rates | null) {
     const now = this.now();
+    const snap = b.latest?.data ?? null;
+    const exposure = rates ? bookingExposure(b, rates, now, ex) : null;
+    const tracking = carrierTrackingLink(b.carrierCode, b.bookingNumber);
+    return {
+      ...this.summary(org, b, ex, rates),
+      booked_equipment: (snap?.equipment ?? []).map((e) => `${e.quantity} × ${sizeTypeLabel(e.sizeType)} (${e.sizeType})`),
+      all_cutoffs: (snap?.cutoffs ?? []).map((c) => ({ kind: c.kind, at: houstonTime(c.at) })),
+      vessel_progress: snap?.vesselProgress
+        ? {
+            phase: snap.vesselProgress.phase,
+            arrived: houstonTime(snap.vesselProgress.arrivedAt),
+            departed: houstonTime(snap.vesselProgress.departedAt),
+            berth: snap.vesselProgress.berth,
+          }
+        : null,
+      late_gate: snap?.lateGate ?? [],
+      container_list: (snap?.containers ?? []).map((c) => this.container(c, snap?.vesselVisit?.id ?? null)),
+      ...(snap?.movedOff?.length
+        ? {
+            moved_to_another_booking: snap.movedOff.map((c) => ({
+              container: c.number,
+              picked_up_under_this_booking: houstonTime(c.emptyPickedUpAt),
+              on_other_booking_since: houstonTime(c.seenOnOtherBookingAt),
+              note: "Not counted on this booking.",
+            })),
+          }
+        : {}),
+      ...(exposure && exposure.lines.length
+        ? { money_breakdown_usd: exposure.lines.map((l) => ({ type: l.kind === "accrued" ? "already owed" : "at risk", item: l.label, amount: Math.round(l.amount * 100) / 100, how: l.formula })) }
+        : {}),
+      ...(tracking ? { carrier_tracking_link: tracking.url } : {}),
+    };
+  }
+
+  /**
+   * Asks the port about any booking once, without tracking it (S-070, D-049). Tracked bookings
+   * are answered from Efficio (free, and with money). Others: a live look-up, rate limited and
+   * logged, no money figures (we don't know whose booking it is), plus a link to track it.
+   */
+  async lookupBooking(input: { booking_number: string; carrier?: string; organization?: string }) {
+    const { org, ex, rates, list } = this.context(input.organization);
+    const wanted = input.booking_number.trim().toUpperCase();
+    const carrier = input.carrier?.trim().toUpperCase() || undefined;
+    const tracked = list.filter((b) => b.bookingNumber.toUpperCase() === wanted && (!carrier || b.carrierCode === carrier));
+    if (tracked.length) {
+      return { organization: org.name, already_tracked: true, note: "Your company already tracks this booking; this is Efficio's latest reading.", bookings: tracked.map((b) => this.detail(org, b, ex, rates)) };
+    }
+    let r;
+    try {
+      r = await this.deps.bookings.lookupOnce(org, { bookingNumber: wanted, carrierCode: carrier }, { userId: this.user.id, orgId: org.id }, this.now());
+    } catch (e) {
+      if (e instanceof BookingError) throw new ToolInputError(e.message);
+      throw e;
+    }
+    const pseudo: TrackedBooking = {
+      id: 0,
+      carrierCode: r.carrierCode,
+      bookingNumber: r.bookingNumber,
+      createdAt: r.snapshot.fetchedAt,
+      access: { role: "exporter", status: "claimed", via: "party", since: 0 } as TrackedBooking["access"],
+      latest: r.snapshot,
+      previous: null,
+    };
+    const d: Record<string, unknown> = this.detail(org, pseudo, ex, null);
+    delete d.efficio_link;
+    const track = new URLSearchParams({ track: r.bookingNumber, carrier: r.carrierCode });
     return {
       organization: org.name,
-      bookings: found.map((b) => {
-        const snap = b.latest?.data ?? null;
-        const exposure = rates ? bookingExposure(b, rates, now, ex) : null;
-        const tracking = carrierTrackingLink(b.carrierCode, b.bookingNumber);
-        return {
-          ...this.summary(org, b, ex, rates),
-          booked_equipment: (snap?.equipment ?? []).map((e) => `${e.quantity} × ${sizeTypeLabel(e.sizeType)} (${e.sizeType})`),
-          all_cutoffs: (snap?.cutoffs ?? []).map((c) => ({ kind: c.kind, at: houstonTime(c.at) })),
-          vessel_progress: snap?.vesselProgress
-            ? {
-                phase: snap.vesselProgress.phase,
-                arrived: houstonTime(snap.vesselProgress.arrivedAt),
-                departed: houstonTime(snap.vesselProgress.departedAt),
-                berth: snap.vesselProgress.berth,
-              }
-            : null,
-          late_gate: snap?.lateGate ?? [],
-          container_list: (snap?.containers ?? []).map((c) => this.container(c, snap?.vesselVisit?.id ?? null)),
-          ...(snap?.movedOff?.length
-            ? {
-                moved_to_another_booking: snap.movedOff.map((c) => ({
-                  container: c.number,
-                  picked_up_under_this_booking: houstonTime(c.emptyPickedUpAt),
-                  on_other_booking_since: houstonTime(c.seenOnOtherBookingAt),
-                  note: "Not counted on this booking.",
-                })),
-              }
-            : {}),
-          ...(exposure && exposure.lines.length
-            ? { money_breakdown_usd: exposure.lines.map((l) => ({ type: l.kind === "accrued" ? "already owed" : "at risk", item: l.label, amount: Math.round(l.amount * 100) / 100, how: l.formula })) }
-            : {}),
-          ...(tracking ? { carrier_tracking_link: tracking.url } : {}),
-        };
-      }),
+      already_tracked: false,
+      looked_up_live: true,
+      note: `One-off look-up straight from the port: not tracked, so no alerts, history or money figures. ${LOOKUP_LIMIT_PER_HOUR} look-ups per hour. To follow it, open track_in_efficio and click Track.`,
+      track_in_efficio: this.link(org, `?${track}`),
+      ...d,
     };
   }
 

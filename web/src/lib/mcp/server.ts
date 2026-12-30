@@ -18,7 +18,9 @@ All times are Houston local time (America/Chicago). "Already owed" money is char
 latest the port reported (see port_data_checked). Efficio is read-only from here: to track, refresh
 or remove bookings, use the efficio_link. Don't guess booking numbers; list them first.
 For averages, trends and costs over time (days holding containers, detention spend, by carrier or
-month), use activity_stats and mention its notes when they matter (estimates, tracked bookings only).`;
+month), use activity_stats and mention its notes when they matter (estimates, tracked bookings only).
+For a booking the company doesn't track, use lookup_booking (one-off, live, not saved). Afterwards,
+offer its track_in_efficio link in case they want to follow it; never claim it was tracked.`;
 
 const org = z.string().max(80).optional().describe("Organization slug. Leave out unless you are a super admin (see list_organizations).");
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
@@ -26,9 +28,9 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: 
 export function buildMcpServer(deps: McpDeps, user: User): McpServer {
   const tools = new EfficioTools(deps, user);
   const server = new McpServer({ name: "efficio", version: "0.1.0" }, { instructions: INSTRUCTIONS });
-  const run = (fn: () => unknown) => {
+  const run = async (fn: () => unknown) => {
     try {
-      return { content: [{ type: "text" as const, text: JSON.stringify(fn(), null, 1) }] };
+      return { content: [{ type: "text" as const, text: JSON.stringify(await fn(), null, 1) }] };
     } catch (e) {
       if (e instanceof ToolInputError) return { content: [{ type: "text" as const, text: e.message }], isError: true };
       throw e;
@@ -68,6 +70,21 @@ export function buildMcpServer(deps: McpDeps, user: User): McpServer {
       annotations: READ_ONLY,
     },
     async (a) => run(() => tools.getBooking(a)),
+  );
+  server.registerTool(
+    "lookup_booking",
+    {
+      title: "Look up any booking",
+      description:
+        "Look up a booking at Port Houston without tracking it: same details as get_booking (dates, cutoffs, containers, holds), live from the port. Use it for bookings the company doesn't track; tracked ones come back from Efficio. Not saved, no alerts, no money figures, limited to 20 look-ups per hour per person. The result has a track_in_efficio link: offer it if the user wants to keep following the booking.",
+      inputSchema: {
+        booking_number: z.string().min(1).max(40),
+        carrier: z.string().length(4).optional().describe("Carrier SCAC code, e.g. MAEU. Leave out to find it automatically."),
+        organization: org,
+      },
+      annotations: { ...READ_ONLY, openWorldHint: true },
+    },
+    async (a) => run(() => tools.lookupBooking(a)),
   );
   server.registerTool(
     "list_exceptions",

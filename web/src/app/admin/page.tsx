@@ -3,7 +3,7 @@ import { ORG_TYPES } from "@/lib/auth/accounts";
 import { CARRIERS, carrierName } from "@/lib/domain/carriers";
 import { requireSuperAdmin } from "@/lib/auth/session";
 import { formatHouston, formatTime } from "@/lib/format";
-import { accountService } from "@/lib/service";
+import { accountService, bookingService } from "@/lib/service";
 import { ActionForm } from "../ActionForm";
 import {
   createOrganizationAction,
@@ -30,6 +30,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const orgs = accounts.listOrganizations();
   const superAdmins = accounts.listSuperAdmins();
   const pending = accounts.listPendingInvites(null);
+  const lookups = bookingService().recentLookups(50);
 
   return (
     <>
@@ -298,6 +299,43 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
           </label>
           <p className="muted small">Super admins can see and change every organization’s data. Only invite Efficio team members.</p>
         </ActionForm>
+      </section>
+      <section className="section" id="lookups">
+        <h2>Booking look-ups from AI assistants</h2>
+        <p className="muted small">
+          One-off look-ups through ChatGPT, Claude and other assistants (S-070): who asked about which booking. Nothing else
+          is stored about these bookings. Each person can make 20 an hour.
+        </p>
+        {lookups.length === 0 ? (
+          <p className="empty">None yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Who</th>
+                  <th>Company</th>
+                  <th>Booking</th>
+                  <th>At the port?</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lookups.map((l, i) => (
+                  <tr key={i}>
+                    <td>{formatHouston(l.at)}</td>
+                    <td>{accounts.getUser(l.userId)?.email ?? "(removed)"}</td>
+                    <td>{l.orgId !== null ? (accounts.getOrganization(l.orgId)?.name ?? "(removed)") : "—"}</td>
+                    <td>
+                      {l.bookingNumber} <span className="muted small">{l.carrierCode ?? ""}</span>
+                    </td>
+                    <td>{l.found ? "Yes" : "No"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </>
   );

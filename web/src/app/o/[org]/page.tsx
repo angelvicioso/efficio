@@ -54,6 +54,12 @@ export default async function OrgBookingsPage({
     <SortHeader key={key} org={org.slug} column={key} label={label} active={sort.key === key} dir={sort.dir} numeric={numeric} filters={filters} />
   );
   const refreshMinutes = refreshIntervalMinutes();
+  // ?track=HOU1002&carrier=MAEU, from an AI assistant's one-off look-up (S-070).
+  const trackNumber = (sp.track ?? "").trim().toUpperCase();
+  const prefill = /^[A-Z0-9-]{4,30}$/.test(trackNumber)
+    ? { bookingNumber: trackNumber, carrierCode: /^[A-Z]{4}$/.test((sp.carrier ?? "").toUpperCase()) ? sp.carrier!.toUpperCase() : null }
+    : null;
+  const alreadyTracked = !!prefill && all.some((b) => b.bookingNumber === prefill.bookingNumber);
   const isMock = getPortAdapter().source === "mock";
 
   return (
@@ -68,7 +74,13 @@ export default async function OrgBookingsPage({
         </p>
       </section>
 
-      <AddBookingForm org={org.slug} fixedCarrier={isCarrier ? org.carrierCode : null} />
+      {prefill && (
+        <p className="callout" role="status">
+          From your AI assistant: click <strong>Track</strong> to start following booking {prefill.bookingNumber}.
+          {alreadyTracked && " Your company already tracks it."}
+        </p>
+      )}
+      <AddBookingForm org={org.slug} fixedCarrier={isCarrier ? org.carrierCode : null} prefill={prefill ?? undefined} />
 
       {isMock && (
         <p className="hint">

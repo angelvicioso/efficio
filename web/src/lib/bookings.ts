@@ -81,6 +81,7 @@ export interface Party {
 
 /** Why adding a booking failed, so a batch can group the results (S-046). */
 export type BookingErrorCode =
+  | "rate_limited"
   | "invalid_number"
   | "invalid_carrier"
   | "needs_carrier"
@@ -100,6 +101,14 @@ export class BookingError extends Error {
 
 /** Most booking numbers one batch may add (each costs a few port lookups; R-018). */
 export const MAX_BATCH = 50;
+/** One-off look-ups per user per hour (S-070, D-049): keeps guessing other companies' numbers slow, and the port API calm. */
+export const LOOKUP_LIMIT_PER_HOUR = 20;
+
+export interface LookupResult {
+  carrierCode: string;
+  bookingNumber: string;
+  snapshot: StoredSnapshot;
+}
 
 /**
  * Splits pasted text into booking numbers: commas, semicolons, spaces, tabs or new lines all work
@@ -222,6 +231,76 @@ export class BookingService {
     // Port data is shared, but a newly attached party gets a fresh reading so its history starts now.
     if (created) await this.fetch(booking.id);
     return { id: booking.id, created };
+  }
+
+  /**
+   * Asks the port about a booking once, without tracking it (S-070, D-049): nothing about the
+   * booking is stored, only a log line of who looked up what (also the rate limit). Never reads
+   * other companies' tracking, so it can't reveal who else follows a booking.
+   */
+  async lookupOnce(
+    viewer: Viewer,
+    input: { carrierCode?: string; bookingNumber: string },
+    who: { userId: number; orgId: number | null },
+    now: Date = new Date(),
+  ): Promise<LookupResult> {
+    const bookingNumber = normalizeBookingNumber(input.bookingNumber);
+    if (!BOOKING_NUMBER.test(bookingNumber)) {
+      throw new BookingError("Booking numbers should be 4 to 30 letters, digits or dashes.", "invalid_number");
+    }
+    const since = new Date(now.getTime() - 60 * 60_000).toISOString();
+    const { n } = this.db.prepare("SELECT COUNT(*) AS n FROM booking_lookups WHERE user_id = ? AND at > ?").get(who.userId, since) as { n: number };
+    if (n >= LOOKUP_LIMIT_PER_HOUR) {
+      const { first } = this.db.prepare("SELECT MIN(at) AS first FROM booking_lookups WHERE user_id = ? AND at > ?").get(who.userId, since) as { first: string };
+      const mins = Math.max(1, Math.ceil((Date.parse(first) + 60 * 60_000 - now.getTime()) / 60_000));
+      throw new BookingError(`That's ${LOOKUP_LIMIT_PER_HOUR} look-ups in the last hour, the limit. Try again in ${mins} minute${mins === 1 ? "" : "s"}, or track the booking in Efficio.`, "rate_limited");
+    }
+    const log = (carrierCode: string | null, found: boolean) =>
+      this.db
+        .prepare("INSERT INTO booking_lookups (user_id, org_id, carrier_code, booking_number, found, at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(who.userId, who.orgId, carrierCode, bookingNumber, found ? 1 : 0, now.toISOString());
+    let carrierCode = input.carrierCode?.trim().toUpperCase() ?? "";
+    if (viewer.type === "ocean_carrier") {
+      if (carrierCode && carrierCode !== viewer.carrierCode) {
+        log(carrierCode, false);
+        throw new BookingError("Carriers can only look up their own bookings.");
+      }
+      carrierCode = viewer.carrierCode ?? "";
+    }
+    if (!carrierCode) {
+      try {
+        carrierCode = await this.detectCarrier(bookingNumber);
+      } catch (e) {
+        log(null, false);
+        throw e;
+      }
+    }
+    if (!SCAC.test(carrierCode)) {
+      log(null, false);
+      throw new BookingError("Choose the carrier that issued this booking.", "invalid_carrier");
+    }
+    let data: PortBookingSnapshot | null = null;
+    let error: string | null = null;
+    try {
+      data = await this.adapter.lookupBooking({ carrierCode, bookingNumber });
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+    log(carrierCode, !!data?.onFile);
+    return {
+      carrierCode,
+      bookingNumber,
+      snapshot: { id: 0, fetchedAt: data?.fetchedAt ?? now.toISOString(), source: this.adapter.source, data, error },
+    };
+  }
+
+  /** Who looked up what (newest first), for the super admin page. */
+  recentLookups(limit = 100): { userId: number; orgId: number | null; carrierCode: string | null; bookingNumber: string; found: boolean; at: string }[] {
+    return (
+      this.db.prepare("SELECT user_id, org_id, carrier_code, booking_number, found, at FROM booking_lookups ORDER BY id DESC LIMIT ?").all(limit) as {
+        user_id: number; org_id: number | null; carrier_code: string | null; booking_number: string; found: number; at: string;
+      }[]
+    ).map((r) => ({ userId: r.user_id, orgId: r.org_id, carrierCode: r.carrier_code, bookingNumber: r.booking_number, found: !!r.found, at: r.at }));
   }
 
   /**
