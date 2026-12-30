@@ -65,6 +65,6 @@ describe("unchanged readings aren't stored again and again (D-051)", () => {
     expect(bookings.compactSnapshots()).toBe(19);
     expect(count()).toBe(2);
     expect(bookings.compactSnapshots()).toBe(0);
-    expect(bookings.get(acme, id)!.latest?.data?.containers.length).toBe(before.latest?.data?.containers.length);
+    expect(bookings.get(acme, id)?.latest?.data?.containers?.length).toBe(before.latest?.data?.containers?.length);
   });
 });
