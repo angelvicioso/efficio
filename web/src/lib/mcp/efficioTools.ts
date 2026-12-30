@@ -204,7 +204,7 @@ export class EfficioTools {
   /**
    * Asks the port about any booking once, without tracking it (S-070, D-049). Tracked bookings
    * are answered from Efficio (free, and with money). Others: a live look-up, rate limited and
-   * logged, no money figures (we don't know whose booking it is), plus a link to track it.
+   * logged, money estimated with the asking company's rates, plus a link to track it.
    */
   async lookupBooking(input: { booking_number: string; carrier?: string; organization?: string }) {
     const { org, ex, rates, list } = this.context(input.organization);
@@ -230,14 +230,17 @@ export class EfficioTools {
       latest: r.snapshot,
       previous: null,
     };
-    const d: Record<string, unknown> = this.detail(org, pseudo, ex, null);
+    // Money with the asking company's own rates (Preferences → Rates): an estimate, since the
+    // booking's real shipper may pay different rates. Carriers get none, as in the app (D-040).
+    const d: Record<string, unknown> = this.detail(org, pseudo, ex, rates);
     delete d.efficio_link;
     const track = new URLSearchParams({ track: r.bookingNumber, carrier: r.carrierCode });
     return {
       organization: org.name,
       already_tracked: false,
       looked_up_live: true,
-      note: `One-off look-up straight from the port: not tracked, so no alerts, history or money figures. ${LOOKUP_LIMIT_PER_HOUR} look-ups per hour. To follow it, offer to track it (track_booking), or the track_in_efficio link.`,
+      note: `One-off look-up straight from the port: not tracked, so no alerts or history. ${LOOKUP_LIMIT_PER_HOUR} look-ups per hour. To follow it, offer to track it (track_booking), or the track_in_efficio link.`,
+      ...(rates ? { money_note: `Money figures are estimates using ${org.name}'s rates (Preferences → Rates); the booking's actual charges depend on who holds it and their rates.` } : {}),
       track_in_efficio: this.link(org, `?${track}`),
       ...d,
     };

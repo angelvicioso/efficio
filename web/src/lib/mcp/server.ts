@@ -88,7 +88,7 @@ export function buildMcpServer(deps: McpDeps, user: User, scope: string = "effic
     {
       title: "Booking details",
       description:
-        "Details of any booking at Port Houston: dates and cutoffs, each container (picked up, delivered, loaded, holds, VGM, storage free time, rolled), containers moved to another booking, exceptions, money breakdown and the carrier's tracking link. Works for bookings the company doesn't track too: those are looked up live from the port (not saved, no money figures, 20 per hour), and the answer says so and offers to track them.",
+        "Details of any booking at Port Houston: dates and cutoffs, each container (picked up, delivered, loaded, holds, VGM, storage free time, rolled), containers moved to another booking, exceptions, money breakdown and the carrier's tracking link. Works for bookings the company doesn't track too: those are looked up live from the port (not saved, money estimated with the company's rates, 20 per hour), and the answer says so and offers to track them.",
       inputSchema: { booking_number: z.string().min(1).max(40), organization: org },
       annotations: READ_ONLY,
     },
@@ -99,7 +99,7 @@ export function buildMcpServer(deps: McpDeps, user: User, scope: string = "effic
     {
       title: "Look up any booking",
       description:
-        "Look up a booking at Port Houston without tracking it: same details as get_booking (dates, cutoffs, containers, holds), live from the port. Use it for bookings the company doesn't track; tracked ones come back from Efficio. Not saved, no alerts, no money figures, limited to 20 look-ups per hour per person. The result has a track_in_efficio link: offer it if the user wants to keep following the booking.",
+        "Look up a booking at Port Houston without tracking it: same details as get_booking (dates, cutoffs, containers, holds), live from the port. Use it for bookings the company doesn't track; tracked ones come back from Efficio. Not saved, no alerts; money figures are estimates using the company's own rates. Limited to 20 look-ups per hour per person. The result has a track_in_efficio link: offer it if the user wants to keep following the booking.",
       inputSchema: {
         booking_number: z.string().min(1).max(40),
         carrier: z.string().length(4).optional().describe("Carrier SCAC code, e.g. MAEU. Leave out to find it automatically."),

@@ -128,7 +128,6 @@ describe("MCP server (S-066)", () => {
     const other = await tool(token, "get_booking", { booking_number: "HOU1001" });
     expect(other.data.already_tracked).toBe(false);
     expect(other.data.looked_up_live).toBe(true);
-    expect(other.data.money_usd).toBeUndefined();
     expect(other.text).not.toMatch(/globex/i);
     const otherOrg = await tool(token, "list_bookings", { organization: "globex-shipping" });
     expect(otherOrg.isError).toBe(true);
@@ -202,8 +201,7 @@ describe("one-off booking look-ups (S-070)", () => {
     expect(r.data.container_list.length).toBeGreaterThan(0);
     expect(r.data.track_in_efficio).toBe("https://efficio.test/o/acme-exports?track=HOU1001&carrier=MSCU");
     expect(r.data.efficio_link).toBeUndefined();
-    expect(r.data.money_usd).toBeUndefined();
-    expect(r.data.money_breakdown_usd).toBeUndefined();
+    expect(r.data.money_note).toMatch(/estimates using Acme Exports's rates/);
     // Nothing reveals that Globex tracks it.
     expect(r.text).not.toMatch(/globex/i);
     // Nothing stored about the booking; one log line.
@@ -233,6 +231,18 @@ describe("one-off booking look-ups (S-070)", () => {
     // Someone else isn't affected.
     const other = tokens.create(gia.id, "ChatGPT").token;
     expect((await tool(other, "lookup_booking", { booking_number: "HOU1005" })).isError).toBe(false);
+  });
+
+  it("estimates money with the company's own rates; carriers get none", async () => {
+    const { tokens, ann, max, tool } = await setup();
+    // HOU1004 missed its cutoff: exposure at Acme's (default) rates.
+    const r = await tool(tokens.create(ann.id, "ChatGPT").token, "lookup_booking", { booking_number: "HOU1004" });
+    expect(r.data.already_tracked).toBe(false);
+    expect(r.data.money_breakdown_usd.length).toBeGreaterThan(0);
+    expect(r.data.money_usd.at_risk + r.data.money_usd.already_owed).toBeGreaterThan(0);
+    const c = await tool(tokens.create(max.id, "ChatGPT").token, "lookup_booking", { booking_number: "HOU1006" });
+    expect(c.data.money_usd).toBeUndefined();
+    expect(c.data.money_note).toBeUndefined();
   });
 
   it("keeps carriers to their own line, and explains unknown bookings", async () => {

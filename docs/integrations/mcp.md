@@ -34,7 +34,7 @@ Read-only tools. Each one answers as the key's user, with that company's excepti
 | `list_organizations` | Which company (super admins: all companies) |
 | `list_bookings` | Tracked bookings, most urgent first; filters: booking number, carrier, vessel, needs attention |
 | `get_booking` | One booking: dates, every container, holds, VGM, storage, rolled, moved containers, money breakdown, carrier tracking link |
-| `lookup_booking` | Any booking, live from the port, **without tracking it** (S-070, D-049). Same details as `get_booking` but no money figures; nothing saved. 20 per person per hour, logged for super admins. Returns a `track_in_efficio` link that opens Bookings with the number filled in. Tracked bookings come back from Efficio instead. |
+| `lookup_booking` | Any booking, live from the port, **without tracking it** (S-070, D-049). Same details as `get_booking`, with money estimated from the company's own rates; nothing saved. 20 per person per hour, logged for super admins. Returns a `track_in_efficio` link that opens Bookings with the number filled in. Tracked bookings come back from Efficio instead. |
 | `track_booking` | **Starts tracking** up to 10 bookings for the company, like the Track button (S-071, D-050). The only tool that changes anything; it can only add. Needs the `efficio.track` permission: connections made before 2026-12-30 must reconnect. |
 | `list_exceptions` | What needs attention, with total money owed and at risk |
 | `upcoming_dates` | Calendar dates in a period (default next 14 days) |
