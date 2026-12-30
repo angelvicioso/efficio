@@ -11,6 +11,19 @@ export async function register() {
   const ds = dataSourceSetting();
   console.log(`[data] using ${ds.kind} Port Houston data (PORT_ADAPTER=${JSON.stringify(ds.raw)})`);
 
+  // Disk housekeeping (D-051): thin out unchanged readings stored before readings were deduplicated.
+  // In the background, so the server answers its health check right away.
+  setTimeout(async () => {
+    try {
+      const { bookingService } = await import("./lib/service");
+      const started = Date.now();
+      const n = bookingService().compactSnapshots();
+      if (n) console.log(`[db] removed ${n} unchanged reading(s) in ${Date.now() - started} ms`);
+    } catch (e) {
+      console.error("[db] cleanup of unchanged readings failed:", e);
+    }
+  }, 15_000);
+
   const { refreshIntervalMinutes, startScheduler } = await import("./lib/scheduler");
   const minutes = refreshIntervalMinutes();
   if (minutes === 0) {

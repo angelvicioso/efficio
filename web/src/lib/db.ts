@@ -365,6 +365,97 @@ ${BOOKING_TABLES}${LOGIN_ATTEMPTS_TABLE}${PASSWORD_RESETS_TABLE}${EMAIL_TABLES}
 
 let db: DatabaseSync | null = null;
 
+/**
+ * Safety copies kept next to the database (D-051). Each is a full copy, and the hosted disk is
+ * small (1 GB), so older ones are removed before a new one is made: the newest complete copy
+ * stays, plus the new one. Before this, copies piled up until the disk was full.
+ */
+export const KEEP_SAFETY_COPIES = 1;
+
+/** Copies of `file` made by Efficio, newest first: efficio.db.before-v15-…, efficio.db.before-delete-acme-…. */
+export function listSafetyCopies(file: string): { path: string; mtimeMs: number; size: number }[] {
+  const dir = path.dirname(file);
+  const prefix = `${path.basename(file)}.before-`;
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => n.startsWith(prefix))
+    .map((n) => {
+      const full = path.join(dir, n);
+      const st = fs.statSync(full);
+      return { path: full, mtimeMs: st.mtimeMs, size: st.size };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+/** A copy that opens and is as long as its pages say: copies cut short by a full disk aren't. */
+function completeCopy(file: string, size: number): boolean {
+  try {
+    const c = new DatabaseSync(file, { readOnly: true });
+    try {
+      const { page_count } = c.prepare("PRAGMA page_count").get() as { page_count: number };
+      const { page_size } = c.prepare("PRAGMA page_size").get() as { page_size: number };
+      c.prepare("SELECT COUNT(*) FROM sqlite_master").get();
+      return page_count > 0 && size >= page_count * page_size;
+    } finally {
+      c.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** Deletes all but the newest `keep` complete safety copies (and any incomplete ones). Returns what was removed. */
+export function pruneSafetyCopies(file: string, keep = KEEP_SAFETY_COPIES): string[] {
+  const removed: string[] = [];
+  let kept = 0;
+  for (const c of listSafetyCopies(file)) {
+    if (kept < keep && completeCopy(c.path, c.size)) {
+      kept++;
+      continue;
+    }
+    try {
+      fs.rmSync(c.path, { force: true });
+      removed.push(path.basename(c.path));
+    } catch {
+      // leave it; the space check below reports the problem
+    }
+  }
+  if (removed.length) console.log(`[db] removed ${removed.length} older safety cop${removed.length === 1 ? "y" : "ies"}: ${removed.join(", ")}`);
+  return removed;
+}
+
+/** Bytes a VACUUM INTO copy of the open database needs (it skips free pages). */
+function copySize(conn: DatabaseSync): number {
+  const n = (q: string) => Object.values(conn.prepare(q).get() as Record<string, number>)[0];
+  return (n("PRAGMA page_count") - n("PRAGMA freelist_count")) * n("PRAGMA page_size");
+}
+
+/** Makes a safety copy, after pruning old ones and checking there's room, with a clear error if not. */
+function writeSafetyCopy(conn: DatabaseSync, file: string, copy: string): void {
+  pruneSafetyCopies(file);
+  const need = copySize(conn);
+  try {
+    const st = fs.statfsSync(path.dirname(file));
+    const free = st.bavail * st.bsize;
+    // Room for the copy plus some headroom for the database's own writes.
+    if (free < need + 20 * 1024 * 1024) {
+      const mb = (b: number) => `${Math.round(b / 1024 / 1024)} MB`;
+      throw new Error(
+        `Not enough disk space for a safety copy of the database: it needs about ${mb(need)} and ${mb(free)} is free. Increase the disk size (Render: the service's Disks settings).`,
+      );
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith("Not enough disk space")) throw e;
+    // statfs not available: try anyway
+  }
+  conn.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+}
+
 export function openDb(file: string): DatabaseSync {
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
   const conn = new DatabaseSync(file);
@@ -383,7 +474,7 @@ export function openDb(file: string): DatabaseSync {
     // the previous file is next to it, e.g. efficio.db.before-v4-2026-11-25T05-00-00Z.
     if (file !== ":memory:") {
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").replace(/-\d{3}Z$/, "Z");
-      conn.exec(`VACUUM INTO '${`${file}.before-v${SCHEMA_VERSION}-${stamp}`.replace(/'/g, "''")}'`);
+      writeSafetyCopy(conn, file, `${file}.before-v${SCHEMA_VERSION}-${stamp}`);
     }
     for (let v = version + 1; v <= SCHEMA_VERSION; v++) {
       conn.exec("PRAGMA foreign_keys = OFF;");
@@ -405,7 +496,7 @@ export function safetyCopy(conn: DatabaseSync, label: string): string | null {
   if (!row?.file) return null;
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").replace(/-\d{3}Z$/, "Z");
   const copy = `${row.file}.before-${label.replace(/[^a-z0-9-]/gi, "-")}-${stamp}`;
-  conn.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+  writeSafetyCopy(conn, row.file, copy);
   return copy;
 }
 

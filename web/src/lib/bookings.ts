@@ -535,11 +535,68 @@ export class BookingService {
       error = e instanceof Error ? e.message : String(e);
     }
     const fetchedAt = data?.fetchedAt ?? new Date().toISOString();
-    const result = this.db
-      .prepare("INSERT INTO snapshots (booking_id, fetched_at, source, data, error) VALUES (?, ?, ?, ?, ?)")
-      .run(id, fetchedAt, this.adapter.source, data ? JSON.stringify(data) : null, error);
+    const json = data ? JSON.stringify(data) : null;
+    // Unchanged readings (D-051): when this reading and the last two are the same, the last one is
+    // updated in place instead of adding a row. Runs keep their first and last rows, so "what
+    // changed", alerts and history read exactly as before, without a full copy every 5 minutes.
+    const last2 = this.db.prepare("SELECT id, source, data, error FROM snapshots WHERE booking_id = ? ORDER BY id DESC LIMIT 2").all(id) as {
+      id: number; source: string; data: string | null; error: string | null;
+    }[];
+    const key = snapshotKey(this.adapter.source, json, error);
+    const repeat =
+      last2.length === 2 &&
+      snapshotKey(last2[0].source, last2[0].data, last2[0].error) === key &&
+      snapshotKey(last2[1].source, last2[1].data, last2[1].error) === key &&
+      // A company that joined after that row can't see it, so it needs a new one.
+      !this.db.prepare("SELECT 1 FROM booking_parties WHERE booking_id = ? AND since_snapshot >= ?").get(id, last2[0].id);
+    let snapId: number;
+    if (repeat) {
+      this.db.prepare("UPDATE snapshots SET fetched_at = ?, data = ? WHERE id = ?").run(fetchedAt, json, last2[0].id);
+      snapId = last2[0].id;
+    } else {
+      const result = this.db
+        .prepare("INSERT INTO snapshots (booking_id, fetched_at, source, data, error) VALUES (?, ?, ?, ?, ?)")
+        .run(id, fetchedAt, this.adapter.source, json, error);
+      snapId = Number(result.lastInsertRowid);
+    }
     if (this.onSnapshot) await this.onSnapshot(id);
-    return { id: Number(result.lastInsertRowid), fetchedAt, source: this.adapter.source, data, error };
+    return { id: snapId, fetchedAt, source: this.adapter.source, data, error };
+  }
+
+  /**
+   * One-time cleanup of readings stored before D-051: in each run of identical readings, keeps the
+   * first and the last and deletes the ones between (nobody can see a difference). Returns how
+   * many were deleted. Space is reused by the database; the file itself doesn't shrink.
+   */
+  compactSnapshots(): number {
+    const ids = this.db.prepare("SELECT id FROM bookings").all() as { id: number }[];
+    const del = this.db.prepare("DELETE FROM snapshots WHERE id = ?");
+    let deleted = 0;
+    for (const { id } of ids) {
+      const rows = this.db.prepare("SELECT id, source, data, error FROM snapshots WHERE booking_id = ? ORDER BY id").iterate(id) as Iterable<{
+        id: number; source: string; data: string | null; error: string | null;
+      }>;
+      const doomed: number[] = [];
+      let runKey: string | null = null;
+      let middle: number | null = null; // the last row of the run so far, deleted if the run continues
+      for (const r of rows) {
+        const k = snapshotKey(r.source, r.data, r.error);
+        if (k === runKey) {
+          if (middle !== null) doomed.push(middle);
+          middle = r.id;
+        } else {
+          runKey = k;
+          middle = null;
+        }
+      }
+      if (doomed.length) {
+        this.db.exec("BEGIN");
+        for (const d of doomed) del.run(d);
+        this.db.exec("COMMIT");
+        deleted += doomed.length;
+      }
+    }
+    return deleted;
   }
 
   private toTracked(r: BookingRow, access: BookingAccess): TrackedBooking {
@@ -562,6 +619,11 @@ export class BookingService {
       previous: prevRow ? toStored(prevRow) : null,
     };
   }
+}
+
+/** What a reading says, without when it was taken: equal keys mean nothing changed. */
+function snapshotKey(source: string, data: string | null, error: string | null): string {
+  return `${source}\u0000${error ?? ""}\u0000${(data ?? "").replace(/"fetchedAt":"[^"]*",?/g, "")}`;
 }
 
 function toStored(r: SnapshotRow): StoredSnapshot {
