@@ -1,17 +1,29 @@
 # Efficio for AI assistants (MCP)
 
-Story S-066 · Decision D-045 · Risk R-028 · Question Q-047
+Stories S-066, S-069 · Decisions D-045, D-048 · Risk R-028 · Question Q-047
 
 Customers can connect an AI assistant (Claude, ChatGPT, Cursor, VS Code...) to Efficio and ask about their bookings in plain words: "what needs attention this week?", "where are the containers on HOU1003?", "how much detention are we paying?", "how many days on average are we holding containers?", "what did detention cost us by carrier last month?".
 
 ## How a customer connects
+
+### ChatGPT or Claude.ai (sign in, nothing to copy)
+
+1. In the AI app, add a custom connector:
+   - **ChatGPT:** Settings → Apps (or Connectors) → Create / Add custom app. On some plans this sits under Advanced settings → Developer mode. OpenAI moves this menu often, and which plans allow custom connectors changes; Plus/Pro get read-only connectors, which is all Efficio needs.
+   - **Claude.ai:** Settings → Connectors → Add custom connector.
+2. Server URL: `https://<efficio>/api/mcp`. Authentication: **OAuth**. Leave client ID and secret empty.
+3. The app opens Efficio. Sign in, check the name and the "you go back to" address, click **Allow**.
+4. Connected apps are listed under Your account → AI assistants, with **Disconnect**.
+
+How it works (D-048): the MCP endpoint's 401 points to `/.well-known/oauth-protected-resource/api/mcp`, which names Efficio as its own authorization server (`/.well-known/oauth-authorization-server`). Apps register with dynamic client registration (`/api/oauth/register`) or a client ID metadata document (an https `client_id` URL), then use the authorization code flow with PKCE S256 (`/oauth/authorize`, `/api/oauth/token`). Access tokens last 1 hour, refresh tokens 30 days and rotate on each use.
+
+### Developer apps (access key)
 
 1. In Efficio: **Your account → AI assistants → Create access key**. The key (`efc_…`) is shown once, with copy-paste setup for their app.
 2. Add the server in their app:
    - **Claude Code:** `claude mcp add --transport http efficio https://<efficio>/api/mcp --header "Authorization: Bearer efc_…"`
    - **Cursor / VS Code / other apps with an MCP JSON config:** `url` + `headers.Authorization`.
    - **Claude Desktop:** through `npx mcp-remote` (needs Node.js). The setup text on the account page has the exact config.
-   - **Claude.ai and ChatGPT web connectors:** not yet. They need an OAuth sign-in, see Q-047.
 
 ## What it can do
 
@@ -35,4 +47,5 @@ Times are written in Houston time with the full date ("Sat 2026-12-19 10:00 AM")
 - **Same access as the app:** a key sees exactly what its user sees. It never sees other companies' bookings (P-001, R-017), and carriers don't get money figures. Unknown and forbidden bookings or organizations get the same answer, so nothing can be probed.
 - **Read-only:** no tool changes anything.
 - **Keys:** stored only as a hash and shown once. At most 10 per person. The owner can revoke them, and the page shows when each was last used. A key stops working when its user is disabled or the company is deactivated.
+- **Sign-in (OAuth):** PKCE required, return addresses must match exactly (a wrong one shows an error and never redirects), codes work once within 10 minutes, only token hashes are stored, the approval page can't be framed by other sites. Any app can call itself "ChatGPT" when registering, so the approval page shows the address it returns to.
 - **Technical:** stateless Streamable HTTP at `/api/mcp`, JSON responses, official MCP TypeScript SDK.

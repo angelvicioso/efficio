@@ -62,6 +62,7 @@ Stories are **Draft** until their blocking questions are answered and acceptance
 | S-066 | As an **exporter**, I want to **connect my AI assistant to Efficio** and ask about my bookings in plain words, so I get answers without clicking through screens. | — | **Built** (D-045). Claude.ai / ChatGPT web connectors need OAuth (Q-047) |
 | S-067 | As an **exporter**, I want to **ask my AI assistant about our activity and its cost** ("how many days on average are we holding containers?", "what did detention cost us by carrier last month?"), so I can spot patterns and push back on carriers and truckers. | — | **Built** (D-046), via the MCP `activity_stats` tool |
 | S-068 | As an **exporter**, I want to **see how many empty containers each ocean carrier has at the terminals**, by type, so I can send trucks when the equipment is there or push my carrier when it isn't. | — | **Built** (D-047). Showing and numbers confirmed (Q-049) |
+| S-069 | As an **exporter**, I want to **connect Efficio from ChatGPT or Claude.ai by signing in**, without copying a key, so anyone on my team can ask about our bookings. | S-066 | **Built** (D-048). Test with real ChatGPT on Render |
 
 ### E-04 · Multi-party collaboration (P-001)
 | ID | Story | Blocked by | Status |

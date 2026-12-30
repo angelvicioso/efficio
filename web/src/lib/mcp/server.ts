@@ -3,6 +3,8 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { z } from "zod";
 import type { User } from "@/lib/auth/accounts";
 import type { ApiTokenService } from "@/lib/auth/apiTokens";
+import type { OAuthService } from "@/lib/auth/oauth";
+import { OPEN_CORS } from "@/lib/requestBase";
 import { EfficioTools, ToolInputError, type McpDeps } from "./efficioTools";
 
 /**
@@ -129,18 +131,24 @@ export function buildMcpServer(deps: McpDeps, user: User): McpServer {
 }
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...OPEN_CORS, ...headers } });
 
-/** Handles one HTTP request to /api/mcp. */
-export async function handleMcpRequest(req: Request, deps: McpDeps, tokens: ApiTokenService): Promise<Response> {
+/**
+ * Handles one HTTP request to /api/mcp. Accepts an access key (efc_..., D-045) or an OAuth access
+ * token (efa_..., D-048). Without either, the 401 points the app at our OAuth metadata, which is
+ * how ChatGPT and Claude.ai discover the sign-in.
+ */
+export async function handleMcpRequest(req: Request, deps: McpDeps, tokens: ApiTokenService, oauth?: OAuthService, base?: string): Promise<Response> {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: OPEN_CORS });
   const auth = req.headers.get("authorization") ?? "";
   const token = /^Bearer\s+(.+)$/i.exec(auth)?.[1]?.trim();
-  const user = tokens.authenticate(token, deps.accounts);
+  const user = tokens.authenticate(token, deps.accounts) ?? oauth?.authenticate(token, deps.accounts) ?? null;
   if (!user) {
+    const metadata = `${(base ?? new URL(req.url).origin).replace(/\/$/, "")}/.well-known/oauth-protected-resource/api/mcp`;
     return json(
       401,
-      { jsonrpc: "2.0", error: { code: -32001, message: "Missing or invalid Efficio access key. Create one in Efficio under Your account → AI assistants." }, id: null },
-      { "www-authenticate": 'Bearer realm="efficio"' },
+      { jsonrpc: "2.0", error: { code: -32001, message: "Sign in to Efficio: connect from your AI app, or use an access key from Your account → AI assistants." }, id: null },
+      { "www-authenticate": `Bearer realm="efficio", resource_metadata="${metadata}", scope="efficio.read"` },
     );
   }
   if (req.method !== "POST") {
@@ -151,7 +159,9 @@ export async function handleMcpRequest(req: Request, deps: McpDeps, tokens: ApiT
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   try {
-    return await transport.handleRequest(req);
+    const res = await transport.handleRequest(req);
+    for (const [k, v] of Object.entries(OPEN_CORS)) res.headers.set(k, v);
+    return res;
   } finally {
     void server.close();
   }

@@ -9,6 +9,7 @@ import { RatesService } from "./ratesService";
 import { ExceptionSettingsService } from "./exceptionSettingsService";
 import { ApiTokenService } from "./auth/apiTokens";
 import { EmptiesService } from "./emptiesService";
+import { OAuthService } from "./auth/oauth";
 
 let bookings: BookingService | null = null;
 let accounts: AccountService | null = null;
@@ -32,6 +33,12 @@ let empties: EmptiesService | null = null;
 export function emptiesService(): EmptiesService {
   empties ??= new EmptiesService(getDb(), getPortAdapter());
   return empties;
+}
+
+let oauth: OAuthService | null = null;
+export function oauthService(): OAuthService {
+  oauth ??= new OAuthService(getDb());
+  return oauth;
 }
 
 let apiTokens: ApiTokenService | null = null;

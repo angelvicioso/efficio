@@ -1,8 +1,8 @@
 import { baseUrl, requireUser } from "@/lib/auth/session";
-import { apiTokenService, mailService } from "@/lib/service";
+import { apiTokenService, mailService, oauthService } from "@/lib/service";
 import { formatHouston } from "@/lib/format";
 import { ActionForm } from "../ActionForm";
-import { createApiTokenAction, revokeApiTokenAction, setMyEmailAlertsAction } from "../auth-actions";
+import { createApiTokenAction, disconnectAppAction, revokeApiTokenAction, setMyEmailAlertsAction } from "../auth-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +10,7 @@ export default async function AccountPage() {
   const user = await requireUser();
   const preview = mailService().mode !== "postmark";
   const keys = apiTokenService().list(user.id);
+  const apps = oauthService().connectedApps(user.id);
   const mcpUrl = `${await baseUrl()}/api/mcp`;
   return (
     <>
@@ -53,6 +54,45 @@ export default async function AccountPage() {
         <p className="small">
           Server address: <code>{mcpUrl}</code> (MCP, Streamable HTTP)
         </p>
+        <h3>ChatGPT or Claude.ai: sign in</h3>
+        <p className="small">
+          Add Efficio as a custom connector (ChatGPT: Settings → Apps → Create, or Advanced settings → Developer mode on some
+          plans; Claude.ai: Settings → Connectors → Add custom connector). Paste the server address above, choose{" "}
+          <strong>OAuth</strong> if asked, and leave client ID and secret empty. The app opens Efficio: sign in and click
+          Allow. Nothing to copy.
+        </p>
+        {apps.length > 0 && (
+          <div className="table-wrap flat">
+            <table>
+              <thead>
+                <tr>
+                  <th>Connected app</th>
+                  <th>Connected</th>
+                  <th>Last used</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {apps.map((a) => (
+                  <tr key={a.id}>
+                    <td>{a.clientName}</td>
+                    <td>{formatHouston(a.createdAt)}</td>
+                    <td>{a.lastUsedAt ? formatHouston(a.lastUsedAt) : "Never"}</td>
+                    <td>
+                      <form action={disconnectAppAction}>
+                        <input type="hidden" name="id" value={a.id} />
+                        <button type="submit" className="secondary small-button">
+                          Disconnect
+                        </button>
+                      </form>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <h3>Claude Code, Cursor, VS Code or Claude Desktop: access key</h3>
         <ActionForm action={createApiTokenAction} submitLabel="Create access key" pendingLabel="Creating…" className="stack">
           <label>
             Name it after the app you’ll use it in

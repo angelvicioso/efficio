@@ -41,6 +41,10 @@ const nextConfig: NextConfig = {
   experimental: {
     serverActions: { allowedOrigins },
   },
+  // The AI app approval page must not be framed by another site (clickjacking the Allow button).
+  async headers() {
+    return [{ source: "/oauth/:path*", headers: [{ key: "X-Frame-Options", value: "DENY" }, { key: "Content-Security-Policy", value: "frame-ancestors 'none'" }] }];
+  },
   // Lets the dev server's live-reload work when opened through Codespaces.
   allowedDevOrigins: isDev ? CODESPACES_HOSTS : undefined,
 };

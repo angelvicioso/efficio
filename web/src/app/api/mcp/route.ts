@@ -1,5 +1,6 @@
 import { handleMcpRequest } from "@/lib/mcp/server";
-import { accountService, apiTokenService, bookingService, emptiesService, exceptionSettingsService, linkBase, ratesService } from "@/lib/service";
+import { accountService, apiTokenService, bookingService, emptiesService, exceptionSettingsService, linkBase, oauthService, ratesService } from "@/lib/service";
+import { requestBase } from "@/lib/requestBase";
 
 /** MCP endpoint for AI assistants (S-066). Auth is the Bearer access key, not the session cookie. */
 export const runtime = "nodejs";
@@ -10,8 +11,11 @@ const handle = (req: Request) =>
     req,
     { accounts: accountService(), bookings: bookingService(), rates: ratesService(), exceptionSettings: exceptionSettingsService(), empties: emptiesService(), linkBase: linkBase() },
     apiTokenService(),
+    oauthService(),
+    requestBase(req),
   );
 
 export const POST = handle;
 export const GET = handle;
 export const DELETE = handle;
+export const OPTIONS = handle;

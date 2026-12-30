@@ -6,7 +6,7 @@ import path from "node:path";
  * SQLite via Node's built-in driver: no native build step, one file on disk.
  * Fine for a single-server POC; swap for Postgres when we have real users.
  */
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 /**
  * Shared bookings (P-001, D-015): one record per real booking (carrier + number).
@@ -128,6 +128,41 @@ const MIGRATIONS: Record<number, string> = {
       updated_at TEXT NOT NULL,
       PRIMARY KEY (org_id, rate_key)
     );
+  `,
+  // OAuth sign-in for AI apps such as ChatGPT (S-069, D-048).
+  13: `
+    CREATE TABLE oauth_clients (
+      client_id TEXT PRIMARY KEY,
+      client_name TEXT NOT NULL,
+      redirect_uris TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      fetched_at TEXT
+    );
+    CREATE TABLE oauth_codes (
+      code_hash TEXT PRIMARY KEY,
+      client_id TEXT NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      redirect_uri TEXT NOT NULL,
+      code_challenge TEXT NOT NULL,
+      scope TEXT,
+      expires_at TEXT NOT NULL,
+      used_at TEXT
+    );
+    CREATE TABLE oauth_grants (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      client_id TEXT NOT NULL,
+      client_name TEXT NOT NULL,
+      access_hash TEXT NOT NULL UNIQUE,
+      access_expires_at TEXT NOT NULL,
+      refresh_hash TEXT NOT NULL UNIQUE,
+      refresh_expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT,
+      revoked_at TEXT
+    );
+    CREATE INDEX oauth_grants_user ON oauth_grants(user_id);
   `,
   // Port-wide readings, e.g. empty containers per carrier (S-068, D-047).
   12: `
@@ -261,6 +296,38 @@ ${BOOKING_TABLES}${LOGIN_ATTEMPTS_TABLE}${PASSWORD_RESETS_TABLE}${EMAIL_TABLES}
     error TEXT
   );
   CREATE INDEX port_readings_kind ON port_readings(kind, id);
+  CREATE TABLE oauth_clients (
+    client_id TEXT PRIMARY KEY,
+    client_name TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    fetched_at TEXT
+  );
+  CREATE TABLE oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    scope TEXT,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+  );
+  CREATE TABLE oauth_grants (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    client_name TEXT NOT NULL,
+    access_hash TEXT NOT NULL UNIQUE,
+    access_expires_at TEXT NOT NULL,
+    refresh_hash TEXT NOT NULL UNIQUE,
+    refresh_expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT
+  );
+  CREATE INDEX oauth_grants_user ON oauth_grants(user_id);
   CREATE INDEX users_org ON users(org_id);
   CREATE INDEX sessions_user ON sessions(user_id);
 `;

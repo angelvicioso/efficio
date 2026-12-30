@@ -28,7 +28,9 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
     return { error: `That email and password don't match an active account. After ${MAX_FAILED_LOGINS} failed attempts, sign-in is locked for an hour.` };
   }
   await startSession(result.user.id);
-  redirect(homePath(result.user));
+  const next = String(formData.get("next") ?? "");
+  // Only back to the AI app approval page (OAuth, D-048); anything else goes home.
+  redirect(next.startsWith("/oauth/authorize?") ? next : homePath(result.user));
 }
 
 export async function logoutAction(): Promise<void> {
@@ -134,6 +136,15 @@ export async function revokeApiTokenAction(formData: FormData): Promise<void> {
   const { apiTokenService } = await import("@/lib/service");
   const user = await requireUser();
   apiTokenService().revoke(user.id, Number(formData.get("id")));
+  const { revalidatePath } = await import("next/cache");
+  revalidatePath("/account");
+}
+
+export async function disconnectAppAction(formData: FormData): Promise<void> {
+  const { requireUser } = await import("@/lib/auth/session");
+  const { oauthService } = await import("@/lib/service");
+  const user = await requireUser();
+  oauthService().revokeApp(user.id, Number(formData.get("id")));
   const { revalidatePath } = await import("next/cache");
   revalidatePath("/account");
 }

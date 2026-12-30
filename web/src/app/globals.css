@@ -488,3 +488,5 @@ table.empties tr.mine td:first-child { font-weight: 600; }
 table.empties tr.mine { background: var(--blue-bg); }
 table.empties td.down { color: var(--red-fg); }
 table.empties td.up { color: var(--green-fg); }
+.consent-actions { display: flex; gap: 0.6rem; margin: 1rem 0 0.5rem; }
+.consent-actions form { margin: 0; }
