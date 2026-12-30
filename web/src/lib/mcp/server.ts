@@ -33,6 +33,24 @@ const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: 
 export function buildMcpServer(deps: McpDeps, user: User, scope: string = "efficio.read"): McpServer {
   const tools = new EfficioTools(deps, user);
   const server = new McpServer({ name: "efficio", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  // One log line per tool call (who, which tool, how it went), to see what AI apps actually do.
+  // No booking contents; error messages are Efficio's own.
+  const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
+  (server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (name: unknown, config: unknown, cb: unknown) =>
+    register(name, config, async (...args: unknown[]) => {
+      const started = Date.now();
+      const input = (args[0] ?? {}) as Record<string, unknown>;
+      const numbers = [input.booking_number, ...(Array.isArray(input.booking_numbers) ? input.booking_numbers : [])].filter(Boolean).length;
+      try {
+        const res = (await (cb as (...a: unknown[]) => Promise<{ isError?: boolean; content?: { text?: string }[] }>)(...args)) ?? {};
+        const outcome = res.isError ? `error: ${String(res.content?.[0]?.text ?? "").slice(0, 160)}` : "ok";
+        console.log(`[mcp] user ${user.id} ${String(name)}${numbers ? ` (${numbers} booking${numbers === 1 ? "" : "s"})` : ""} ${outcome} in ${Date.now() - started} ms`);
+        return res;
+      } catch (e) {
+        console.error(`[mcp] user ${user.id} ${String(name)} failed:`, e);
+        throw e;
+      }
+    });
   const run = async (fn: () => unknown) => {
     try {
       return { content: [{ type: "text" as const, text: JSON.stringify(await fn(), null, 1) }] };
@@ -198,6 +216,8 @@ export async function handleMcpRequest(req: Request, deps: McpDeps, tokens: ApiT
     // Stateless server: no server-initiated stream (GET) and no sessions to close (DELETE).
     return json(405, { jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }, { allow: "POST" });
   }
+  const body = await req.clone().json().catch(() => null) as { method?: string } | null;
+  if (body?.method && body.method !== "tools/call") console.log(`[mcp] user ${auth.user.id} ${body.method}${body.method === "initialize" ? ` (connection ${auth.scope.includes("efficio.track") ? "can track" : "read-only"})` : ""}`);
   const server = buildMcpServer(deps, auth.user, auth.scope);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
