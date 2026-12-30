@@ -5,6 +5,7 @@ import type { User } from "@/lib/auth/accounts";
 import type { ApiTokenService } from "@/lib/auth/apiTokens";
 import type { OAuthService } from "@/lib/auth/oauth";
 import { OPEN_CORS } from "@/lib/requestBase";
+import { DEFAULT_SCOPE, SCOPE_TRACK, hasScope } from "@/lib/auth/scopes";
 import { EfficioTools, ToolInputError, type McpDeps } from "./efficioTools";
 
 /**
@@ -15,17 +16,19 @@ import { EfficioTools, ToolInputError, type McpDeps } from "./efficioTools";
 const INSTRUCTIONS = `Efficio tracks ocean export bookings at Port Houston with live terminal data.
 All times are Houston local time (America/Chicago). "Already owed" money is charges adding up now;
 "at risk" is what could be charged if the booking's critical problems aren't fixed. Data is the
-latest the port reported (see port_data_checked). Efficio is read-only from here: to track, refresh
+latest the port reported (see port_data_checked). Efficio is read-only from here except track_booking: to refresh
 or remove bookings, use the efficio_link. Don't guess booking numbers; list them first.
 For averages, trends and costs over time (days holding containers, detention spend, by carrier or
 month), use activity_stats and mention its notes when they matter (estimates, tracked bookings only).
 For a booking the company doesn't track, use lookup_booking (one-off, live, not saved). Afterwards,
-offer its track_in_efficio link in case they want to follow it; never claim it was tracked.`;
+offer to track it: track_booking does that when the user says yes (only then). If tracking isn't
+allowed on this connection, give the track_in_efficio link instead. Never claim a booking is
+tracked unless track_booking said so.`;
 
 const org = z.string().max(80).optional().describe("Organization slug. Leave out unless you are a super admin (see list_organizations).");
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
-export function buildMcpServer(deps: McpDeps, user: User): McpServer {
+export function buildMcpServer(deps: McpDeps, user: User, scope: string = "efficio.read"): McpServer {
   const tools = new EfficioTools(deps, user);
   const server = new McpServer({ name: "efficio", version: "0.1.0" }, { instructions: INSTRUCTIONS });
   const run = async (fn: () => unknown) => {
@@ -85,6 +88,27 @@ export function buildMcpServer(deps: McpDeps, user: User): McpServer {
       annotations: { ...READ_ONLY, openWorldHint: true },
     },
     async (a) => run(() => tools.lookupBooking(a)),
+  );
+  server.registerTool(
+    "track_booking",
+    {
+      title: "Track bookings",
+      description:
+        "Start tracking one or more bookings for the company, like the Track button in Efficio: they appear in its bookings list, get refreshed from the port and send alerts. Only when the user asks to track. Can't remove or change bookings. Up to 10 at a time. Returns each booking's outcome (added, already tracked, needs the carrier, error) and details for new ones.",
+      inputSchema: {
+        booking_numbers: z.array(z.string().min(1).max(40)).min(1).max(10),
+        carrier: z.string().length(4).optional().describe("Carrier SCAC code, e.g. MAEU, for all of them. Leave out to find it automatically."),
+        organization: org,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (a) =>
+      hasScope(scope, SCOPE_TRACK)
+        ? run(() => tools.trackBookings(a))
+        : {
+            content: [{ type: "text" as const, text: "This connection is read-only: it was approved before Efficio allowed tracking. Disconnect Efficio in the AI app and connect again (or create a new access key) to allow it. Meanwhile, the track_in_efficio link from lookup_booking works." }],
+            isError: true,
+          },
   );
   server.registerTool(
     "list_exceptions",
@@ -157,22 +181,22 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
  */
 export async function handleMcpRequest(req: Request, deps: McpDeps, tokens: ApiTokenService, oauth?: OAuthService, base?: string): Promise<Response> {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: OPEN_CORS });
-  const auth = req.headers.get("authorization") ?? "";
-  const token = /^Bearer\s+(.+)$/i.exec(auth)?.[1]?.trim();
-  const user = tokens.authenticate(token, deps.accounts) ?? oauth?.authenticate(token, deps.accounts) ?? null;
-  if (!user) {
+  const header = req.headers.get("authorization") ?? "";
+  const token = /^Bearer\s+(.+)$/i.exec(header)?.[1]?.trim();
+  const auth = tokens.authorize(token, deps.accounts) ?? oauth?.authorize(token, deps.accounts) ?? null;
+  if (!auth) {
     const metadata = `${(base ?? new URL(req.url).origin).replace(/\/$/, "")}/.well-known/oauth-protected-resource/api/mcp`;
     return json(
       401,
       { jsonrpc: "2.0", error: { code: -32001, message: "Sign in to Efficio: connect from your AI app, or use an access key from Your account → AI assistants." }, id: null },
-      { "www-authenticate": `Bearer realm="efficio", resource_metadata="${metadata}", scope="efficio.read"` },
+      { "www-authenticate": `Bearer realm="efficio", resource_metadata="${metadata}", scope="${DEFAULT_SCOPE}"` },
     );
   }
   if (req.method !== "POST") {
     // Stateless server: no server-initiated stream (GET) and no sessions to close (DELETE).
     return json(405, { jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }, { allow: "POST" });
   }
-  const server = buildMcpServer(deps, user);
+  const server = buildMcpServer(deps, auth.user, auth.scope);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   try {

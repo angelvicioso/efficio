@@ -48,8 +48,8 @@ export default async function AccountPage() {
         <h2>AI assistants</h2>
         <p>
           Connect Claude, ChatGPT, Cursor or another AI assistant to Efficio and ask about your bookings in plain words, like
-          “what needs attention this week?” or “where are the containers on HOU1003?”. It sees exactly what you see here, and
-          can’t change anything.
+          “what needs attention this week?” or “where are the containers on HOU1003?”. It sees exactly what you see here. It can
+          start tracking bookings when you ask it to, but can’t remove or change anything.
         </p>
         <p className="small">
           Server address: <code>{mcpUrl}</code> (MCP, Streamable HTTP)
@@ -133,7 +133,7 @@ export default async function AccountPage() {
           </div>
         )}
         <p className="muted small">
-          Treat a key like a password: anyone with it can read your company’s bookings. Revoke it if it’s lost or you stop
+          Treat a key like a password: anyone with it can read your company’s bookings and track new ones. Revoke it if it’s lost or you stop
           using the app. Keys stop working if your account or company is turned off.
         </p>
       </section>

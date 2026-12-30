@@ -109,8 +109,11 @@ describe("MCP server (S-066)", () => {
     expect(init.body.result.instructions).toMatch(/Houston local time/);
     const list = await call(token, "tools/list");
     const names = list.body.result.tools.map((t: { name: string }) => t.name).sort();
-    expect(names).toEqual(["activity_stats", "empty_availability", "get_booking", "list_bookings", "list_exceptions", "list_organizations", "list_vessels", "lookup_booking", "upcoming_dates"]);
-    expect(list.body.result.tools.every((t: { annotations?: { readOnlyHint?: boolean } }) => t.annotations?.readOnlyHint)).toBe(true);
+    expect(names).toEqual(["activity_stats", "empty_availability", "get_booking", "list_bookings", "list_exceptions", "list_organizations", "list_vessels", "lookup_booking", "track_booking", "upcoming_dates"]);
+    // Everything is read-only except track_booking, which only adds (D-050).
+    const writers = list.body.result.tools.filter((t: { annotations?: { readOnlyHint?: boolean } }) => !t.annotations?.readOnlyHint);
+    expect(writers.map((t: { name: string }) => t.name)).toEqual(["track_booking"]);
+    expect(writers[0].annotations.destructiveHint).toBe(false);
   });
 
   it("answers about the user's own bookings only", async () => {
@@ -241,5 +244,41 @@ describe("one-off booking look-ups (S-070)", () => {
     const unknown = await tool(annKey, "lookup_booking", { booking_number: "NOPE9999" });
     expect(unknown.isError).toBe(true);
     expect(unknown.text).toMatch(/carrier/i);
+  });
+});
+
+describe("tracking bookings from an AI assistant (S-071)", () => {
+  it("tracks bookings for the user's company, like the Track button", async () => {
+    const { db, tokens, ann, acme, tool } = await setup();
+    const { token } = tokens.create(ann.id, "ChatGPT");
+    const r = await tool(token, "track_booking", { booking_numbers: ["hou1004", "HOU1002", "NOPE9999"] });
+    expect(r.isError).toBe(false);
+    const by = Object.fromEntries(r.data.results.map((x: { booking_number: string }) => [x.booking_number, x]));
+    expect(by.HOU1004.outcome).toBe("now tracked");
+    expect(by.HOU1004.booking.carrier).toBe("CMA CGM (CMDU)");
+    expect(by.HOU1002.outcome).toBe("already tracked");
+    expect(by.NOPE9999.outcome).toBe("needs the carrier");
+    const party = db
+      .prepare("SELECT p.added_by FROM booking_parties p JOIN bookings b ON b.id = p.booking_id WHERE b.booking_number = 'HOU1004' AND p.org_id = ?")
+      .get(acme.id) as { added_by: number };
+    expect(party.added_by).toBe(ann.id);
+    expect((await tool(token, "list_bookings")).data.bookings.map((b: { booking_number: string }) => b.booking_number)).toContain("HOU1004");
+  });
+
+  it("keeps carriers to their own line", async () => {
+    const { tokens, max, tool } = await setup();
+    const { token } = tokens.create(max.id, "ChatGPT");
+    const r = await tool(token, "track_booking", { booking_numbers: ["HOU1006"], carrier: "MSCU" });
+    expect(r.data.results[0].outcome).toBe("now tracked");
+    expect(r.data.results[0].booking.carrier).toBe("Maersk (MAEU)");
+  });
+
+  it("refuses on connections approved as read-only", async () => {
+    const { db, tokens, ann, tool } = await setup();
+    const { token } = tokens.create(ann.id, "Old key", "efficio.read");
+    const r = await tool(token, "track_booking", { booking_numbers: ["HOU1004"] });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/read-only/);
+    expect(db.prepare("SELECT 1 FROM bookings WHERE booking_number = 'HOU1004'").get()).toBeUndefined();
   });
 });

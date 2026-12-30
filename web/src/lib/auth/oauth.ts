@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { hashToken } from "./crypto";
 import type { AccountService, User } from "./accounts";
+import { ALL_SCOPES, DEFAULT_SCOPE, SCOPE_READ, type AiAuth } from "./scopes";
 
 /**
  * OAuth 2.1 sign-in for AI apps (S-069, D-048), following the MCP authorization spec, so people
@@ -16,7 +17,8 @@ import type { AccountService, User } from "./accounts";
  *    stored. Grants are read-only (scope efficio.read), act as the user, and die with the user
  *    or company, like access keys (D-045).
  */
-export const OAUTH_SCOPE = "efficio.read";
+/** Read-only scope; see scopes.ts for tracking (D-050). */
+export const OAUTH_SCOPE = SCOPE_READ;
 export const ACCESS_TTL_MS = 60 * 60_000;
 export const REFRESH_TTL_MS = 30 * 24 * 60 * 60_000;
 const CODE_TTL_MS = 10 * 60_000;
@@ -124,7 +126,7 @@ export class OAuthService {
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
-      scope: OAUTH_SCOPE,
+      scope: DEFAULT_SCOPE,
     };
   }
 
@@ -183,9 +185,11 @@ export class OAuthService {
       return fail("invalid_request", "PKCE with code_challenge_method=S256 is required.");
     }
     if (p.resource && p.resource.replace(/\/$/, "") !== resourceUrl) return fail("invalid_target", "Unknown resource.");
-    const scopes = (p.scope ?? "").split(/\s+/).filter(Boolean);
-    if (scopes.some((s) => s !== OAUTH_SCOPE)) return fail("invalid_scope", `The only scope is ${OAUTH_SCOPE}.`);
-    return { client, req: { clientId: client.clientId, redirectUri, codeChallenge: p.code_challenge, state, scope: OAUTH_SCOPE, resource: p.resource ?? null } };
+    const asked = (p.scope ?? "").split(/\s+/).filter(Boolean);
+    if (asked.some((s) => !(ALL_SCOPES as readonly string[]).includes(s))) return fail("invalid_scope", `Scopes are ${ALL_SCOPES.join(" and ")}.`);
+    // No scope asked: everything (D-050). Reading always comes with any grant.
+    const scope = asked.length ? [...new Set([SCOPE_READ, ...asked])].join(" ") : DEFAULT_SCOPE;
+    return { client, req: { clientId: client.clientId, redirectUri, codeChallenge: p.code_challenge, state, scope, resource: p.resource ?? null } };
   }
 
   /** After the user clicks Allow: a one-time code for the app's redirect. */
@@ -207,7 +211,7 @@ export class OAuthService {
   private async exchangeCode(p: Record<string, string | undefined>) {
     const code = p.code ?? "";
     const row = this.db.prepare("SELECT * FROM oauth_codes WHERE code_hash = ?").get(hashToken(code)) as
-      | { code_hash: string; client_id: string; user_id: number; redirect_uri: string; code_challenge: string; expires_at: string; used_at: string | null }
+      | { code_hash: string; client_id: string; user_id: number; redirect_uri: string; code_challenge: string; scope: string | null; expires_at: string; used_at: string | null }
       | undefined;
     if (!row || row.used_at || Date.parse(row.expires_at) < this.now().getTime()) throw new OAuthError("invalid_grant", "The code is invalid, used or expired.");
     // Mark used before anything else: a code works once, even if the rest fails.
@@ -218,28 +222,28 @@ export class OAuthService {
     const client = await this.client(row.client_id);
     // Old codes are cleaned up as new ones are used.
     this.db.prepare("DELETE FROM oauth_codes WHERE expires_at < ?").run(this.iso(-CODE_TTL_MS));
-    return this.newGrant(row.user_id, row.client_id, client?.clientName ?? "AI assistant");
+    return this.newGrant(row.user_id, row.client_id, client?.clientName ?? "AI assistant", row.scope ?? SCOPE_READ);
   }
 
-  private newGrant(userId: number, clientId: string, clientName: string) {
+  private newGrant(userId: number, clientId: string, clientName: string, scope: string) {
     const access = `efa_${b64url(randomBytes(32))}`;
     const refresh = `efr_${b64url(randomBytes(32))}`;
     this.db
       .prepare(
-        "INSERT INTO oauth_grants (user_id, client_id, client_name, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO oauth_grants (user_id, client_id, client_name, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(userId, clientId, clientName, hashToken(access), this.iso(ACCESS_TTL_MS), hashToken(refresh), this.iso(REFRESH_TTL_MS), this.iso());
-    return this.tokenBody(access, refresh);
+      .run(userId, clientId, clientName, hashToken(access), this.iso(ACCESS_TTL_MS), hashToken(refresh), this.iso(REFRESH_TTL_MS), this.iso(), scope);
+    return this.tokenBody(access, refresh, scope);
   }
 
-  private tokenBody(access: string, refresh: string) {
-    return { access_token: access, token_type: "Bearer", expires_in: ACCESS_TTL_MS / 1000, refresh_token: refresh, scope: OAUTH_SCOPE };
+  private tokenBody(access: string, refresh: string, scope: string) {
+    return { access_token: access, token_type: "Bearer", expires_in: ACCESS_TTL_MS / 1000, refresh_token: refresh, scope };
   }
 
   private refresh(p: Record<string, string | undefined>) {
     const token = p.refresh_token ?? "";
-    const row = this.db.prepare("SELECT id, client_id, refresh_expires_at, revoked_at FROM oauth_grants WHERE refresh_hash = ?").get(hashToken(token)) as
-      | { id: number; client_id: string; refresh_expires_at: string; revoked_at: string | null }
+    const row = this.db.prepare("SELECT id, client_id, refresh_expires_at, revoked_at, scope FROM oauth_grants WHERE refresh_hash = ?").get(hashToken(token)) as
+      | { id: number; client_id: string; refresh_expires_at: string; revoked_at: string | null; scope: string }
       | undefined;
     if (!row || row.revoked_at || Date.parse(row.refresh_expires_at) < this.now().getTime()) throw new OAuthError("invalid_grant", "The refresh token is invalid, revoked or expired.");
     if (p.client_id && p.client_id !== row.client_id) throw new OAuthError("invalid_grant", "The token was issued to another app.");
@@ -248,14 +252,19 @@ export class OAuthService {
     this.db
       .prepare("UPDATE oauth_grants SET access_hash = ?, access_expires_at = ?, refresh_hash = ?, refresh_expires_at = ? WHERE id = ?")
       .run(hashToken(access), this.iso(ACCESS_TTL_MS), hashToken(refresh), this.iso(REFRESH_TTL_MS), row.id);
-    return this.tokenBody(access, refresh);
+    return this.tokenBody(access, refresh, row.scope);
   }
 
   /** The user an access token acts for, or null (unknown, expired, revoked, or user/company off). */
   authenticate(token: string | null | undefined, accounts: AccountService): User | null {
+    return this.authorize(token, accounts)?.user ?? null;
+  }
+
+  /** The user and permissions of an access token (D-050), or null. */
+  authorize(token: string | null | undefined, accounts: AccountService): AiAuth<User> | null {
     if (!token?.startsWith("efa_") || token.length > 200) return null;
-    const row = this.db.prepare("SELECT id, user_id, access_expires_at, revoked_at, last_used_at FROM oauth_grants WHERE access_hash = ?").get(hashToken(token)) as
-      | { id: number; user_id: number; access_expires_at: string; revoked_at: string | null; last_used_at: string | null }
+    const row = this.db.prepare("SELECT id, user_id, access_expires_at, revoked_at, last_used_at, scope FROM oauth_grants WHERE access_hash = ?").get(hashToken(token)) as
+      | { id: number; user_id: number; access_expires_at: string; revoked_at: string | null; last_used_at: string | null; scope: string }
       | undefined;
     const now = this.now();
     if (!row || row.revoked_at || Date.parse(row.access_expires_at) < now.getTime()) return null;
@@ -265,7 +274,7 @@ export class OAuthService {
     if (!row.last_used_at || now.getTime() - Date.parse(row.last_used_at) > 60_000) {
       this.db.prepare("UPDATE oauth_grants SET last_used_at = ? WHERE id = ?").run(now.toISOString(), row.id);
     }
-    return user;
+    return { user, scope: row.scope };
   }
 
   /** Apps the user has connected and not revoked (refresh still valid). */
@@ -293,7 +302,7 @@ export function authorizationServerMetadata(base: string) {
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: [OAUTH_SCOPE],
+    scopes_supported: [...ALL_SCOPES],
     client_id_metadata_document_supported: true,
     service_documentation: `${base}/account#ai`,
   };
@@ -303,7 +312,7 @@ export function protectedResourceMetadata(base: string) {
   return {
     resource: `${base}/api/mcp`,
     authorization_servers: [base],
-    scopes_supported: [OAUTH_SCOPE],
+    scopes_supported: [...ALL_SCOPES],
     bearer_methods_supported: ["header"],
     resource_name: "Efficio",
   };

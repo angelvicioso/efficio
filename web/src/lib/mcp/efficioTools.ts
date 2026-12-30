@@ -237,9 +237,30 @@ export class EfficioTools {
       organization: org.name,
       already_tracked: false,
       looked_up_live: true,
-      note: `One-off look-up straight from the port: not tracked, so no alerts, history or money figures. ${LOOKUP_LIMIT_PER_HOUR} look-ups per hour. To follow it, open track_in_efficio and click Track.`,
+      note: `One-off look-up straight from the port: not tracked, so no alerts, history or money figures. ${LOOKUP_LIMIT_PER_HOUR} look-ups per hour. To follow it, offer to track it (track_booking), or the track_in_efficio link.`,
       track_in_efficio: this.link(org, `?${track}`),
       ...d,
+    };
+  }
+
+  /** Starts tracking bookings for the org, as the Track button does (S-071, D-050). */
+  async trackBookings(input: { booking_numbers: string[]; carrier?: string; organization?: string }) {
+    const org = this.resolveOrg(input.organization);
+    const carrierCode = org.type === "ocean_carrier" ? (org.carrierCode ?? "") : (input.carrier?.trim().toUpperCase() ?? "");
+    const results = await this.deps.bookings.addMany(org, { carrierCode, text: input.booking_numbers.slice(0, 10).join("\n") }, this.user.id);
+    const { ex, rates, list } = this.context(org.slug);
+    const label: Record<string, string> = { added: "now tracked", already: "already tracked", needs_carrier: "needs the carrier", invalid: "not a booking number", error: "couldn't add" };
+    return {
+      organization: org.name,
+      results: results.map((r) => {
+        const b = r.id ? list.find((x) => x.id === r.id) : undefined;
+        return {
+          booking_number: r.bookingNumber,
+          outcome: label[r.outcome] ?? r.outcome,
+          ...(r.note ? { note: r.note } : {}),
+          ...(b && r.outcome === "added" ? { booking: this.summary(org, b, ex, rates) } : b ? { efficio_link: this.link(org, `/bookings/${b.id}`) } : {}),
+        };
+      }),
     };
   }
 

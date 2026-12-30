@@ -34,7 +34,7 @@ async function setup(fetchFn?: typeof fetch) {
     const client = oauth.register({ client_name: "ChatGPT", redirect_uris: [CHATGPT_REDIRECT] });
     const { verifier, challenge } = pkce();
     const checked = await oauth.checkAuthorize(
-      { client_id: String(client.client_id), redirect_uri: CHATGPT_REDIRECT, response_type: "code", code_challenge: challenge, code_challenge_method: "S256", state: "xyz", scope: "efficio.read", resource: RESOURCE },
+      { client_id: String(client.client_id), redirect_uri: CHATGPT_REDIRECT, response_type: "code", code_challenge: challenge, code_challenge_method: "S256", state: "xyz", scope: "efficio.read efficio.track", resource: RESOURCE },
       RESOURCE,
     );
     if (!("req" in checked)) throw new Error("expected ok");
@@ -59,6 +59,7 @@ describe("OAuth sign-in for AI apps (S-069)", () => {
     expect(dump).not.toContain(tokens.access_token);
     expect(dump).not.toContain(tokens.refresh_token);
     expect(oauth.connectedApps(ann.id).map((a) => a.clientName)).toEqual(["ChatGPT"]);
+    expect(oauth.authorize(tokens.access_token, accounts)?.scope).toBe("efficio.read efficio.track");
   });
 
   it("rejects a wrong PKCE verifier, a reused code and an expired code", async () => {
@@ -86,6 +87,10 @@ describe("OAuth sign-in for AI apps (S-069)", () => {
     await expect(oauth.checkAuthorize({ ...base, client_id: "efcl_nope" }, RESOURCE)).rejects.toThrow(/isn't registered/);
     const plain = await oauth.checkAuthorize({ ...base, redirect_uri: CHATGPT_REDIRECT, code_challenge_method: "plain" }, RESOURCE);
     expect("redirectError" in plain && plain.redirectError.error).toBe("invalid_request");
+    const readOnly = await oauth.checkAuthorize({ ...base, redirect_uri: CHATGPT_REDIRECT, scope: "efficio.read" }, RESOURCE);
+    expect("req" in readOnly && readOnly.req.scope).toBe("efficio.read");
+    const trackOnly = await oauth.checkAuthorize({ ...base, redirect_uri: CHATGPT_REDIRECT, scope: "efficio.track" }, RESOURCE);
+    expect("req" in trackOnly && trackOnly.req.scope).toBe("efficio.read efficio.track");
     const scope = await oauth.checkAuthorize({ ...base, redirect_uri: CHATGPT_REDIRECT, scope: "admin" }, RESOURCE);
     expect("redirectError" in scope && scope.redirectError.error).toBe("invalid_scope");
     const other = await oauth.checkAuthorize({ ...base, redirect_uri: CHATGPT_REDIRECT, resource: "https://other.example/mcp" }, RESOURCE);
@@ -102,7 +107,8 @@ describe("OAuth sign-in for AI apps (S-069)", () => {
     const { tokens } = await connect();
     advance(61 * 60_000);
     expect(oauth.authenticate(tokens.access_token, accounts)).toBeNull();
-    const next = (await oauth.token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token })) as { access_token: string; refresh_token: string };
+    const next = (await oauth.token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token })) as { access_token: string; refresh_token: string; scope: string };
+    expect(next.scope).toBe("efficio.read efficio.track");
     expect(oauth.authenticate(next.access_token, accounts)?.id).toBe(ann.id);
     await expect(oauth.token({ grant_type: "refresh_token", refresh_token: tokens.refresh_token })).rejects.toThrow(/refresh token/);
     oauth.revokeApp(ann.id + 999, oauth.connectedApps(ann.id)[0].id); // not someone else's

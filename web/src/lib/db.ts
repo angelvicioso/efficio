@@ -6,7 +6,7 @@ import path from "node:path";
  * SQLite via Node's built-in driver: no native build step, one file on disk.
  * Fine for a single-server POC; swap for Postgres when we have real users.
  */
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 /**
  * Shared bookings (P-001, D-015): one record per real booking (carrier + number).
@@ -128,6 +128,12 @@ const MIGRATIONS: Record<number, string> = {
       updated_at TEXT NOT NULL,
       PRIMARY KEY (org_id, rate_key)
     );
+  `,
+  // AI connections may track bookings, if approved with that permission (S-071, D-050).
+  // Existing keys and connections were approved as read-only, so they stay read-only.
+  15: `
+    ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'efficio.read';
+    ALTER TABLE oauth_grants ADD COLUMN scope TEXT NOT NULL DEFAULT 'efficio.read';
   `,
   // One-off booking look-ups from AI assistants, without tracking (S-070, D-049).
   14: `
@@ -297,7 +303,8 @@ ${BOOKING_TABLES}${LOGIN_ATTEMPTS_TABLE}${PASSWORD_RESETS_TABLE}${EMAIL_TABLES}
     hint TEXT NOT NULL,
     created_at TEXT NOT NULL,
     last_used_at TEXT,
-    revoked_at TEXT
+    revoked_at TEXT,
+    scope TEXT NOT NULL DEFAULT 'efficio.read'
   );
   CREATE INDEX api_tokens_user ON api_tokens(user_id);
   CREATE TABLE port_readings (
@@ -338,7 +345,8 @@ ${BOOKING_TABLES}${LOGIN_ATTEMPTS_TABLE}${PASSWORD_RESETS_TABLE}${EMAIL_TABLES}
     refresh_expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     last_used_at TEXT,
-    revoked_at TEXT
+    revoked_at TEXT,
+    scope TEXT NOT NULL DEFAULT 'efficio.read'
   );
   CREATE INDEX oauth_grants_user ON oauth_grants(user_id);
   CREATE TABLE booking_lookups (

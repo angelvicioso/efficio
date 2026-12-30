@@ -3,6 +3,7 @@ import { OAuthError } from "@/lib/auth/oauth";
 import { accountService, oauthService } from "@/lib/service";
 import { baseUrl, getCurrentUser } from "@/lib/auth/session";
 import { approveOAuthAction, denyOAuthAction } from "./actions";
+import { SCOPE_TRACK, hasScope } from "@/lib/auth/scopes";
 
 export const dynamic = "force-dynamic";
 
@@ -60,7 +61,14 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
       </p>
       <ul>
         <li>It can see your bookings, containers, vessels, dates{org?.type === "ocean_carrier" ? "" : ", money at risk"} and empties: the same as you see here.</li>
-        <li>It can’t change or delete anything.</li>
+        {hasScope(checked.req.scope, SCOPE_TRACK) ? (
+          <li>
+            When you ask it to, it can <strong>start tracking bookings</strong> for {org ? org.name : "a company"}, like the Track button.
+            It can’t remove or change anything.
+          </li>
+        ) : (
+          <li>It can’t change or delete anything.</li>
+        )}
         <li>What it reads is sent to {appName}’s company, under your agreement with them.</li>
         <li>You can disconnect it any time under Your account → AI assistants.</li>
       </ul>
