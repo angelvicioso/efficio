@@ -33,7 +33,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             </span>
             {user && (
               <>
-                <Link href="/account" className="muted small header-account" title={`${user.email}: account and email alerts`}>
+                <Link href="/account" className="muted small header-account" title={`${user.email}: your account, email alerts and AI assistant keys`}>
                   {user.name}
                   {user.isSuperAdmin && " · super admin"}
                 </Link>

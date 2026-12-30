@@ -44,6 +44,7 @@ export default async function OrgLayout({
           <NavMenu label="Preferences">
               <Link href={`/o/${org.slug}/preferences/exceptions`}>Exceptions</Link>
               {org.type !== "ocean_carrier" && <Link href={`/o/${org.slug}/preferences/rates`}>Rates</Link>}
+              <Link href="/account#ai">AI assistants (MCP)</Link>
           </NavMenu>
           {canManageTeam(user, org) && <Link href={`/o/${org.slug}/team`}>Team</Link>}
         </nav>
