@@ -264,10 +264,40 @@ describe("confirming containers still belong to the booking (S-064)", () => {
     const { membershipFromUnits } = await import("../ports/navis/adapter");
     const c = { number: "ABCU1234560", emptyPickedUpAt: "2026-11-20T10:00:00.000Z", fullGateInAt: null };
     const rec = (departOrderNbr: string, timeIn?: string, line = "MAE") => ({ unitId: "ABCU1234560", departOrderNbr, line, timestamps: timeIn ? { timeIn: ms2(timeIn) } : {} });
-    expect(membershipFromUnits(c, [rec("BK1", "2026-11-22T00:00:00Z")], "BK1", "MAE")).toEqual({ result: "confirmed" });
+    expect(membershipFromUnits(c, [rec("BK1", "2026-11-22T00:00:00Z")], "BK1", "MAE").result).toBe("confirmed");
     expect(membershipFromUnits(c, [rec("BK2")], "BK1", "MAE")).toEqual({ result: "moved", seenAt: null }); // advised for another booking
     expect(membershipFromUnits(c, [rec("BK1", "2026-11-22T00:00:00Z", "MSC")], "BK1", "MAE").result).toBe("moved"); // same number, other carrier
     expect(membershipFromUnits(c, [], "BK1", "MAE")).toEqual({ result: "unconfirmed" });
     expect(membershipFromUnits(c, [{ ...rec("BK2", "2026-11-22T00:00:00Z"), unitId: "OTHER000000" }], "BK1", "MAE")).toEqual({ result: "unconfirmed" });
+  });
+
+  it("finds a container known only by its empty trip on the vessel (S-064 follow-up)", async () => {
+    const { buildContainers, checkMembership } = await import("../ports/navis/adapter");
+    // The booking's records only have the empty trip for this box, planned on the N4 placeholder.
+    const emptyTrip = { unitId: "MRSU0425608", departOrderNbr: "BK1", line: "MAE", freightKind: "MTY", transitState: "S70_DEPARTED", intendedObCvId: "GEN_CARRIER", eqtypeId: "22G1", timestamps: { timeIn: ms2("2026-12-20T10:00:00Z") } };
+    const gates = [{ ctrId: "MRSU0425608", subType: "DM", eqoNbr: "BK1", ctrTypeId: "22G1", handled: ms2("2026-12-21T10:00:00Z") }];
+    const before = buildContainers([emptyTrip], gates);
+    expect(before[0].stage).toBe("EMPTY_PICKED_UP");
+    expect(before[0].plannedVessel).toBeUndefined(); // GEN_CARRIER is not a vessel
+    // Looked up by number: its full trip is loaded on the booked vessel.
+    const fullTrip = { unitId: "MRSU0425608", departOrderNbr: "BK1", line: "MAE", freightKind: "FCL", transitState: "S60_LOADED", actualObCvId: "MAEANT650", timestamps: { timeIn: ms2("2026-12-28T10:00:00Z"), timeOfLoading: ms2("2026-12-30T20:39:00Z") } };
+    const client = { query: async () => [emptyTrip, fullTrip] } as unknown as EvpClient;
+    const r = await checkMembership(client, before, [emptyTrip], "BK1", "MAE");
+    expect(r.containers[0]).toMatchObject({ stage: "LOADED_ON_VESSEL", loadedAt: "2026-12-30T20:39:00.000Z", fullGateInAt: "2026-12-28T10:00:00.000Z", plannedVessel: { id: "MAEANT650" } });
+    expect(r.containers[0].bookingUnconfirmed).toBeUndefined();
+  });
+
+  it("never treats N4 placeholder carriers as a vessel, or lets the empty trip override the full one", async () => {
+    const { buildContainers, realCarrier } = await import("../ports/navis/adapter");
+    expect(realCarrier("GEN_CARRIER")).toBeNull();
+    expect(realCarrier("gen_truck")).toBeNull();
+    expect(realCarrier("MAEANT650")).toBe("MAEANT650");
+    const full = { unitId: "X1", departOrderNbr: "BK1", freightKind: "FCL", transitState: "S40_YARD", intendedObCvId: "MAEANT650" };
+    const empty = { unitId: "X1", departOrderNbr: "BK1", freightKind: "MTY", transitState: "S70_DEPARTED", intendedObCvId: "GEN_TRUCK" };
+    for (const order of [[full, empty], [empty, full]]) {
+      const [c] = buildContainers(order, []);
+      expect(c.stage).toBe("FULL_AT_TERMINAL");
+      expect(c.plannedVessel?.id).toBe("MAEANT650");
+    }
   });
 });

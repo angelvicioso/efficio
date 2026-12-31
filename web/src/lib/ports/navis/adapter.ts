@@ -95,6 +95,17 @@ export type TraceFn = (line: string) => void;
 const same = (a: string | null | undefined, b: string | null | undefined) =>
   !!a && !!b && a.trim().toUpperCase() === b.trim().toUpperCase();
 
+/**
+ * N4 placeholders for "no carrier assigned yet" (GEN_CARRIER, GEN_VESSEL, GEN_TRUCK, ...). They are
+ * not vessels, so they must never read as a vessel change (rolled).
+ */
+export function realCarrier(id: string | null | undefined): string | null {
+  const v = id?.trim();
+  return v && !/^GEN_/i.test(v) ? v : null;
+}
+
+const isEmptyRecord = (u: N4Unit) => (u.freightKind ?? "").toUpperCase() === "MTY";
+
 /** N4 unit transit states, in order. S60+ means loaded on the vessel (or gone with it). */
 function stageFromTransit(transitState: string | null | undefined): ContainerStage | null {
   const n = Number(/^S(\d{2})/.exec(transitState ?? "")?.[1]);
@@ -142,23 +153,41 @@ export function buildContainers(units: N4Unit[], gates: N4GateTransaction[]): Co
       raise(c, "FULL_AT_TERMINAL");
     }
   }
-  for (const u of units) {
+  // Empty-trip records first, so the full trip's details win. An empty record's planned
+  // "vessel" is the truck or a placeholder, never the export vessel.
+  const ordered = [...units].sort((a, b) => Number(!isEmptyRecord(a)) - Number(!isEmptyRecord(b)));
+  for (const u of ordered) {
     if (!u.unitId) continue;
     const c = get(u.unitId.trim(), u.eqtypeId);
-    const stage = stageFromTransit(u.transitState);
-    if (stage && (u.freightKind ?? "FCL").toUpperCase() !== "MTY") raise(c, stage);
-    c.fullGateInAt ??= c.stage !== "EMPTY_PICKED_UP" ? toIso(u.timestamps?.timeIn) : null;
-    if (c.stage === "LOADED_ON_VESSEL") c.loadedAt ??= toIso(u.timestamps?.timeOfLoading);
-    Object.assign(c, unitDetails(u));
+    applyUnit(c, u, raise);
   }
   return [...byId.values()].sort((a, b) => a.number.localeCompare(b.number));
 }
+
+/** Merges one unit record into a container: stage, gate-in and load times, details. */
+function applyUnit(c: Container, u: N4Unit, raise: (c: Container, s: ContainerStage) => void) {
+  const empty = isEmptyRecord(u);
+  const stage = stageFromTransit(u.transitState);
+  if (stage && !empty) raise(c, stage);
+  if (!empty) {
+    c.fullGateInAt ??= c.stage !== "EMPTY_PICKED_UP" ? toIso(u.timestamps?.timeIn) : null;
+    if (c.stage === "LOADED_ON_VESSEL") c.loadedAt ??= toIso(u.timestamps?.timeOfLoading);
+  }
+  const d = unitDetails(u);
+  if (empty) delete d.plannedVessel;
+  Object.assign(c, d);
+}
+
+const STAGE_RANK: Record<ContainerStage, number> = { EMPTY_PICKED_UP: 1, FULL_AT_TERMINAL: 2, LOADED_ON_VESSEL: 3 };
+const raiseStage = (c: Container, stage: ContainerStage) => {
+  if (STAGE_RANK[stage] > STAGE_RANK[c.stage]) c.stage = stage;
+};
 
 /** S-064: how many gate-only containers to look up per refresh, to keep the call count small. */
 export const MAX_MEMBERSHIP_LOOKUPS = 15;
 
 export type Membership =
-  | { result: "confirmed" }
+  | { result: "confirmed"; record?: N4Unit }
   | { result: "unconfirmed" }
   | { result: "moved"; seenAt: string | null };
 
@@ -189,7 +218,12 @@ export function membershipFromUnits(
     return true; // advised but not arrived yet: a current record
   });
   const ours = (u: N4Unit) => same(u.departOrderNbr, bookingNumber) && (!u.line || !lineId || same(u.line, lineId));
-  if (relevant.some(ours)) return { result: "confirmed" };
+  const mine = relevant.filter(ours);
+  if (mine.length) {
+    // The full-trip record, if there is one: it says whether the box is at the terminal or loaded.
+    const full = mine.filter((u) => !isEmptyRecord(u)).sort((a, b) => (toIso(b.timestamps?.timeIn) ?? "").localeCompare(toIso(a.timestamps?.timeIn) ?? ""))[0];
+    return { result: "confirmed", ...(full ? { record: full } : {}) };
+  }
   const elsewhere = relevant.filter((u) => u.departOrderNbr?.trim() && !ours(u));
   if (elsewhere.length === 0) return { result: "unconfirmed" };
   const seen = elsewhere.map((u) => toIso(u.timestamps?.timeIn)).filter((t): t is string => !!t).sort();
@@ -208,10 +242,12 @@ export async function checkMembership(
   lineId: string | null | undefined,
   trace: TraceFn = () => {},
 ): Promise<{ containers: Container[]; movedOff: MovedContainer[]; checks: { container: string; result: string }[] }> {
-  const onBooking = new Set(unitsOnBooking.map((u) => u.unitId?.trim().toUpperCase()).filter(Boolean));
+  // Containers with a full-trip record on this booking are settled. The rest (gate records only,
+  // or only the empty trip's record) are looked up by container number.
+  const onBooking = new Set(unitsOnBooking.filter((u) => !isEmptyRecord(u)).map((u) => u.unitId?.trim().toUpperCase()).filter(Boolean));
   const gateOnly = containers.filter((c) => !onBooking.has(c.number.toUpperCase()));
   if (gateOnly.length === 0) {
-    trace("Booking check (S-064): every container has a current record on this booking ✓");
+    trace("Booking check (S-064): every container has a current full-trip record on this booking ✓");
     return { containers, movedOff: [], checks: [] };
   }
   const kept: Container[] = containers.filter((c) => onBooking.has(c.number.toUpperCase()));
@@ -237,13 +273,18 @@ export async function checkMembership(
     checks.push({ container: c.number, result: m.result });
     if (m.result === "moved") {
       movedOff.push({ number: c.number, sizeType: c.sizeType, emptyPickedUpAt: c.emptyPickedUpAt, fullGateInAt: c.fullGateInAt, seenOnOtherBookingAt: m.seenAt });
+    } else if (m.result === "confirmed" && m.record) {
+      // Found its full-trip record: take its status (at terminal, loaded) and details.
+      const merged = { ...c };
+      applyUnit(merged, m.record, raiseStage);
+      kept.push(merged);
     } else {
       kept.push(m.result === "unconfirmed" ? { ...c, bookingUnconfirmed: true } : c);
     }
   }
   const count = (r: string) => checks.filter((x) => x.result === r).length;
   trace(
-    `Booking check (S-064): ${gateOnly.length} container(s) only in gate records → ${count("confirmed")} confirmed, ` +
+    `Booking check (S-064): ${gateOnly.length} container(s) without a full-trip record here → ${count("confirmed")} confirmed, ` +
       `${count("moved")} moved to another booking, ${count("unconfirmed")} not confirmable yet` +
       (count("not checked (limit)") ? `, ${count("not checked (limit)")} not checked (limit ${MAX_MEMBERSHIP_LOOKUPS})` : "") +
       (failed ? `, ${failed} lookup(s) failed ✗` : "") +
@@ -269,7 +310,8 @@ export function unitDetails(u: N4Unit): Partial<Container> {
   }
   if ("vgmVerifiedDate" in u) d.vgmVerifiedAt = toIso(u.vgmVerifiedDate);
   if (u.contents && "goodsAndCtrWtKgVerifiedGross" in u.contents) d.vgmKg = u.contents.goodsAndCtrWtKgVerifiedGross ?? null;
-  const planned = u.intendedObCvId?.trim() || u.actualObCvId?.trim();
+  // The vessel it's loaded on, else the one it's planned for; placeholders aren't vessels.
+  const planned = realCarrier(u.actualObCvId) ?? realCarrier(u.intendedObCvId);
   if (planned) d.plannedVessel = { id: planned, name: null };
   if (u.ufvBilling || "lastFreeDay" in u) d.lastFreeDay = toIso(u.ufvBilling?.lastFreeDay) ?? toIso(u.lastFreeDay) ?? toIso(u.ufvBilling?.lineLastFreeDay);
   if (typeof u.extras?.dwellDays === "number") d.dwellDays = u.extras.dwellDays;
