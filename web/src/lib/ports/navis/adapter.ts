@@ -3,6 +3,7 @@ import type { Container, ContainerStage, EquipmentLine, MovedContainer, PortBook
 import { EvpClient } from "./evpClient";
 import { aggregateEmpties, type EmptyAvailability, type EmptyUnit } from "@/lib/domain/empties";
 import { fetchVesselVisit, lineDates, terminalFor, toIso, type LineDates } from "./vesselVisits";
+import { carrierName } from "@/lib/domain/carriers";
 
 /**
  * Live Port Houston adapter over the Navis N4 EVP API (D-010, D-016), built from the field
@@ -399,6 +400,14 @@ export function emptyUnitOf(u: N4Unit): EmptyUnit | null {
   return { line: LINE_SCAC[code] ?? code, sizeType: (u.eqtypeId ?? "").trim(), terminal: terminalFor(facility), onHold: stopped };
 }
 
+/** A port booking's carrier as a SCAC: its SCAC field, else its 3-letter line code mapped (LINE_SCAC). */
+export function bookingCarrier(b: Pick<N4Booking, "lineScac" | "lineId">): string | null {
+  const scac = b.lineScac?.trim().toUpperCase();
+  if (scac) return scac;
+  const line = b.lineId?.trim().toUpperCase();
+  return line ? (LINE_SCAC[line] ?? line) : null;
+}
+
 export class NavisPortHoustonAdapter implements PortAdapter {
   readonly source = "navis-evp";
   readonly displayName = "Port Houston (live, Navis N4)";
@@ -420,7 +429,7 @@ export class NavisPortHoustonAdapter implements PortAdapter {
   async findCarriers(bookingNumber: string): Promise<string[]> {
     const number = bookingNumber.trim().toUpperCase();
     const found = await this.client.query<N4Booking>("orders/bookings", { predicate: `nbr=${number}`, maxPages: 1 });
-    const scacs = found.filter((b) => same(b.nbr, number) && b.lineScac).map((b) => b.lineScac!.trim().toUpperCase());
+    const scacs = found.filter((b) => same(b.nbr, number)).map(bookingCarrier).filter((x): x is string => !!x);
     return [...new Set(scacs)];
   }
 
@@ -432,10 +441,12 @@ export class NavisPortHoustonAdapter implements PortAdapter {
     // 1. The booking: exact number AND carrier (SCAC), never "close enough".
     const candidates = await this.client.query<N4Booking>("orders/bookings", { predicate: `nbr=${bookingNumber}`, maxPages: 1 });
     const sameNumber = candidates.filter((b) => same(b.nbr, bookingNumber));
-    const booking = sameNumber.find((b) => same(b.lineScac, scac));
+    const booking = sameNumber.find((b) => bookingCarrier(b) === scac);
+    // The carrier(s) the port has for this exact number, so a wrong carrier choice is obvious.
+    const others = [...new Set(sameNumber.map((b) => bookingCarrier(b) ?? "no carrier code").filter((c) => c !== scac))];
     trace(
       `Booking: ${candidates.length} record(s) returned for the filter, ${sameNumber.length} with this exact number, ` +
-        `${booking ? "1 with this carrier ✓" : "none with this carrier ✗"}` +
+        `${booking ? "1 with this carrier ✓" : `none with this carrier ✗${others.length ? ` (the port has it under ${others.map((o) => (o === "no carrier code" ? o : `${carrierName(o)} (${o})`)).join(", ")})` : ""}`}` +
         (candidates.length > sameNumber.length ? " (the filter didn't narrow results server-side; extras ignored)" : ""),
     );
     if (!booking) {

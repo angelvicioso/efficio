@@ -300,4 +300,18 @@ describe("confirming containers still belong to the booking (S-064)", () => {
       expect(c.plannedVessel?.id).toBe("MAEANT650");
     }
   });
+
+  it("says which carrier the port has when the chosen one is wrong, and reads line codes without a SCAC", async () => {
+    const { bookingCarrier } = await import("../ports/navis/adapter");
+    expect(bookingCarrier({ lineScac: "MAEU", lineId: "MAE" })).toBe("MAEU");
+    expect(bookingCarrier({ lineScac: null, lineId: "CMA" })).toBe("CMDU");
+    expect(bookingCarrier({ lineScac: "", lineId: "XYZ" })).toBe("XYZ");
+    expect(bookingCarrier({})).toBeNull();
+    const { c } = clientWith([]);
+    const trace: string[] = [];
+    const s = await new NavisPortHoustonAdapter(c).lookupBooking({ carrierCode: "CMDU", bookingNumber: "MAE1234567" }, (l) => trace.push(l));
+    expect(s.onFile).toBe(false);
+    expect(trace.join("\n")).toMatch(/none with this carrier ✗ \(the port has it under .*\(MAEU\), .*\(MSCU\)\)/);
+  });
 });
+
