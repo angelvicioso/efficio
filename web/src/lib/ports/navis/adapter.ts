@@ -190,7 +190,7 @@ export const MAX_MEMBERSHIP_LOOKUPS = 15;
 export type Membership =
   | { result: "confirmed"; record?: N4Unit }
   | { result: "unconfirmed" }
-  | { result: "moved"; seenAt: string | null };
+  | { result: "moved"; seenAt: string | null; record?: N4Unit };
 
 /**
  * S-064: does the port still have this container on this booking?
@@ -227,12 +227,39 @@ export function membershipFromUnits(
   const fullOurs = relevant.filter((u) => ours(u) && !isEmptyRecord(u)).sort(newestFirst)[0];
   const fullElsewhere = relevant.filter((u) => u.departOrderNbr?.trim() && !ours(u) && !isEmptyRecord(u)).sort(newestFirst)[0];
   if (fullOurs && (!fullElsewhere || timeIn(fullOurs) >= timeIn(fullElsewhere))) return { result: "confirmed", record: fullOurs };
-  if (fullElsewhere) return { result: "moved", seenAt: toIso(fullElsewhere.timestamps?.timeIn) };
+  if (fullElsewhere) return { result: "moved", seenAt: toIso(fullElsewhere.timestamps?.timeIn), record: fullElsewhere };
   if (relevant.some(ours)) return { result: "confirmed" };
   const elsewhere = relevant.filter((u) => u.departOrderNbr?.trim() && !ours(u));
   if (elsewhere.length === 0) return { result: "unconfirmed" };
   const seen = elsewhere.map((u) => toIso(u.timestamps?.timeIn)).filter((t): t is string => !!t).sort();
   return { result: "moved", seenAt: seen[seen.length - 1] ?? null };
+}
+
+/**
+ * D-053: a moved box's own status on its other booking: stage, vessel (named from its visit) and
+ * times. Nothing else from that booking. A failed vessel lookup just leaves the name out.
+ */
+async function whereNow(client: EvpClient, u: N4Unit, names: Map<string, { name: string | null; voyage: string | null }>): Promise<NonNullable<MovedContainer["now"]>> {
+  const stage = stageFromTransit(u.transitState);
+  const id = realCarrier(u.actualObCvId) ?? realCarrier(u.intendedObCvId);
+  let vessel: { id: string; name: string | null; voyage: string | null } | null = null;
+  if (id) {
+    if (!names.has(id)) {
+      try {
+        const v = await fetchVesselVisit(client, id);
+        names.set(id, { name: v?.vesName?.trim() || null, voyage: v?.obVyg?.trim() || null });
+      } catch {
+        names.set(id, { name: null, voyage: null });
+      }
+    }
+    vessel = { id, ...names.get(id)! };
+  }
+  return {
+    stage,
+    vessel,
+    fullGateInAt: toIso(u.timestamps?.timeIn),
+    loadedAt: stage === "LOADED_ON_VESSEL" ? toIso(u.timestamps?.timeOfLoading) : null,
+  };
 }
 
 /**
@@ -279,6 +306,7 @@ export async function checkMembership(
   const checks: { container: string; result: string }[] = [];
   let narrowed = true;
   let failed = 0;
+  const visitNames = new Map<string, { name: string | null; voyage: string | null }>();
   for (const [i, c] of gateOnly.entries()) {
     if (i >= MAX_MEMBERSHIP_LOOKUPS) {
       kept.push({ ...c, bookingUnconfirmed: true });
@@ -297,7 +325,14 @@ export async function checkMembership(
     }
     checks.push({ container: c.number, result: m.result });
     if (m.result === "moved") {
-      movedOff.push({ number: c.number, sizeType: c.sizeType, emptyPickedUpAt: c.emptyPickedUpAt, fullGateInAt: c.fullGateInAt, seenOnOtherBookingAt: m.seenAt });
+      movedOff.push({
+        number: c.number,
+        sizeType: c.sizeType,
+        emptyPickedUpAt: c.emptyPickedUpAt,
+        fullGateInAt: c.fullGateInAt,
+        seenOnOtherBookingAt: m.seenAt,
+        ...(m.record ? { now: await whereNow(client, m.record, visitNames) } : {}),
+      });
     } else if (m.result === "confirmed" && m.record) {
       // Found its full-trip record: take its status (at terminal, loaded) and details.
       const merged = { ...c };

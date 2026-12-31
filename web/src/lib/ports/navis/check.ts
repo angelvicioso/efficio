@@ -128,7 +128,9 @@ export async function runBookingCheck(carrierCode: string, bookingNumber: string
           (c.bookingUnconfirmed ? "  (booking not confirmed yet)" : ""),
       ),
       ...(s.movedOff ?? []).map(
-        (c) => `    ${c.number}  MOVED to another booking (picked up ${t(c.emptyPickedUpAt)} under this one; not counted)`,
+        (c) =>
+          `    ${c.number}  MOVED to another booking (picked up ${t(c.emptyPickedUpAt)} under this one; not counted)` +
+          (c.now ? `  now: ${c.now.stage ?? "status unknown"}${c.now.vessel ? ` on ${c.now.vessel.name ?? c.now.vessel.id}${c.now.vessel.voyage ? ` / ${c.now.vessel.voyage}` : ""}` : ""}${c.now.loadedAt ? `, loaded ${t(c.now.loadedAt)}` : c.now.fullGateInAt ? `, in ${t(c.now.fullGateInAt)}` : ""}` : ""),
       ),
       "",
       "Times are Houston time. Compare these with what Orlando sees in Lynx for the same booking.",

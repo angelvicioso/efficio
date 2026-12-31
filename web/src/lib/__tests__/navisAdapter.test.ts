@@ -217,7 +217,7 @@ describe("confirming containers still belong to the booking (S-064)", () => {
     const trace: string[] = [];
     const s = await lookup(c, (l) => trace.push(l));
     expect(s.containers!.map((x) => x.number)).toEqual(["MSKU1111111", "MSKU2222222"]);
-    expect(s.movedOff).toEqual([
+    expect(s.movedOff).toMatchObject([
       { number: "MSKU3333333", sizeType: "", emptyPickedUpAt: "2026-11-23T11:00:00.000Z", fullGateInAt: null, seenOnOtherBookingAt: "2026-11-25T09:00:00.000Z" },
     ]);
     expect(trace.join("\n")).toMatch(/1 moved to another booking/);
@@ -265,7 +265,7 @@ describe("confirming containers still belong to the booking (S-064)", () => {
     const c = { number: "ABCU1234560", emptyPickedUpAt: "2026-11-20T10:00:00.000Z", fullGateInAt: null };
     const rec = (departOrderNbr: string, timeIn?: string, line = "MAE") => ({ unitId: "ABCU1234560", departOrderNbr, line, timestamps: timeIn ? { timeIn: ms2(timeIn) } : {} });
     expect(membershipFromUnits(c, [rec("BK1", "2026-11-22T00:00:00Z")], "BK1", "MAE").result).toBe("confirmed");
-    expect(membershipFromUnits(c, [rec("BK2")], "BK1", "MAE")).toEqual({ result: "moved", seenAt: null }); // advised for another booking
+    expect(membershipFromUnits(c, [rec("BK2")], "BK1", "MAE")).toMatchObject({ result: "moved", seenAt: null }); // advised for another booking
     expect(membershipFromUnits(c, [rec("BK1", "2026-11-22T00:00:00Z", "MSC")], "BK1", "MAE").result).toBe("moved"); // same number, other carrier
     expect(membershipFromUnits(c, [], "BK1", "MAE")).toEqual({ result: "unconfirmed" });
     expect(membershipFromUnits(c, [{ ...rec("BK2", "2026-11-22T00:00:00Z"), unitId: "OTHER000000" }], "BK1", "MAE")).toEqual({ result: "unconfirmed" });
@@ -319,7 +319,7 @@ describe("confirming containers still belong to the booking (S-064)", () => {
     const c = { number: "MRSU0425608", emptyPickedUpAt: "2026-11-24T19:28:00.000Z", fullGateInAt: null };
     const emptyHere = { unitId: "MRSU0425608", departOrderNbr: "721755197", line: "MAE", freightKind: "MTY", transitState: "S70_DEPARTED", timestamps: { timeIn: ms2("2026-11-20T10:00:00Z"), timeOut: ms2("2026-11-24T19:28:00Z") } };
     const fullThere = { unitId: "MRSU0425608", departOrderNbr: "OTHER0001", line: "MAE", freightKind: "FCL", transitState: "S60_LOADED", timestamps: { timeIn: ms2("2026-12-28T15:00:00Z") } };
-    expect(membershipFromUnits(c, [emptyHere, fullThere], "721755197", "MAE")).toEqual({ result: "moved", seenAt: "2026-12-28T15:00:00.000Z" });
+    expect(membershipFromUnits(c, [emptyHere, fullThere], "721755197", "MAE")).toMatchObject({ result: "moved", seenAt: "2026-12-28T15:00:00.000Z" });
     // Only the empty trip known: still ours, status unknown beyond "picked up".
     expect(membershipFromUnits(c, [emptyHere], "721755197", "MAE")).toEqual({ result: "confirmed" });
     // A newer full trip here wins over an older one elsewhere.
@@ -328,6 +328,26 @@ describe("confirming containers still belong to the booking (S-064)", () => {
     const text = describeRecords(c, [emptyHere, fullThere], "721755197");
     expect(text).toBe("empty trip on this booking (S70_DEPARTED, in 2026-11-20); full trip on another booking (S60_LOADED, loaded, in 2026-12-28)");
     expect(text).not.toContain("OTHER0001");
+  });
+
+  it("shows a moved box's own status and vessel, never the other booking (D-053)", async () => {
+    const { checkMembership } = await import("../ports/navis/adapter");
+    const c = { number: "MRSU0425608", sizeType: "22G1", stage: "EMPTY_PICKED_UP" as const, emptyPickedUpAt: "2026-11-24T19:28:00.000Z", fullGateInAt: null, loadedAt: null };
+    const emptyHere = { unitId: "MRSU0425608", departOrderNbr: "721755197", line: "MAE", freightKind: "MTY", transitState: "S70_DEPARTED", timestamps: { timeIn: ms2("2026-11-20T10:00:00Z"), timeOut: ms2("2026-11-24T19:28:00Z") } };
+    const fullThere = { unitId: "MRSU0425608", departOrderNbr: "SECRET0001", line: "MAE", freightKind: "FCL", transitState: "S60_LOADED", actualObCvId: "MAEANT650", shipperId: "SOMEONE", timestamps: { timeIn: ms2("2026-12-28T15:00:00Z"), timeOfLoading: ms2("2026-12-30T20:39:00Z") } };
+    const queries: string[] = [];
+    const client = {
+      query: async (res: string, q: { predicate: string }) => {
+        queries.push(`${res}?${q.predicate}`);
+        if (res === "vessel/vesselvisits") return [{ visitId: "MAEANT650", vesName: "MAERSK ANTARES  ", obVyg: "650W" }];
+        return [emptyHere, fullThere];
+      },
+    } as unknown as EvpClient;
+    const r = await checkMembership(client, [c], [emptyHere], "721755197", "MAE");
+    expect(r.containers).toHaveLength(0);
+    expect(r.movedOff[0].now).toEqual({ stage: "LOADED_ON_VESSEL", vessel: { id: "MAEANT650", name: "MAERSK ANTARES", voyage: "650W" }, fullGateInAt: "2026-12-28T15:00:00.000Z", loadedAt: "2026-12-30T20:39:00.000Z" });
+    expect(JSON.stringify(r)).not.toMatch(/SECRET0001|SOMEONE/);
+    expect(queries).toContain("vessel/vesselvisits?visitId=MAEANT650");
   });
 });
 

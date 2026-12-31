@@ -78,6 +78,16 @@ export interface MovedContainer {
   fullGateInAt: string | null;
   /** When the port's record on the other booking starts (its gate-in), if known. */
   seenOnOtherBookingAt: string | null;
+  /**
+   * Where the box is now (D-053): its own status on the other booking. Only the box's vessel,
+   * stage and times; never that booking's number, shipper or other containers.
+   */
+  now?: {
+    stage: ContainerStage | null;
+    vessel: { id: string; name: string | null; voyage: string | null } | null;
+    fullGateInAt: string | null;
+    loadedAt: string | null;
+  };
 }
 
 /** Vessel progress at the terminal (S-054). */

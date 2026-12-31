@@ -190,7 +190,17 @@ export class EfficioTools {
               container: c.number,
               picked_up_under_this_booking: houstonTime(c.emptyPickedUpAt),
               on_other_booking_since: houstonTime(c.seenOnOtherBookingAt),
-              note: "Not counted on this booking.",
+              ...(c.now
+                ? {
+                    now: {
+                      status: c.now.stage ? CONTAINER_STAGE_LABELS[c.now.stage] : "unknown",
+                      vessel: c.now.vessel ? [c.now.vessel.name ?? c.now.vessel.id, c.now.vessel.voyage].filter(Boolean).join(" / ") : null,
+                      full_in_at_terminal: houstonTime(c.now.fullGateInAt),
+                      loaded: houstonTime(c.now.loadedAt),
+                    },
+                  }
+                : {}),
+              note: "Not counted on this booking (status, money). Efficio shows only this box's own status on its new booking, never that booking's number or other details.",
             })),
           }
         : {}),

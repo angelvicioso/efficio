@@ -214,6 +214,14 @@ export function ContainerTable({ snap }: { snap: TrackedBooking["latest"] extend
               <td className="muted small">
                 Picked up under this booking, but the port now has it on a different one
                 {c.seenOnOtherBookingAt ? ` (since ${formatHoustonShort(c.seenOnOtherBookingAt)})` : ""}. Not counted here.
+                {c.now && (
+                  <>
+                    {" "}
+                    <strong>Now:</strong> {c.now.stage ? CONTAINER_STAGE_LABELS[c.now.stage] : "status unknown"}
+                    {c.now.vessel ? ` · ${[c.now.vessel.name ?? c.now.vessel.id, c.now.vessel.voyage].filter(Boolean).join(" / ")}` : ""}
+                    {c.now.loadedAt ? ` · loaded ${formatHoustonShort(c.now.loadedAt)}` : c.now.fullGateInAt ? ` · in ${formatHoustonShort(c.now.fullGateInAt)}` : ""}
+                  </>
+                )}
               </td>
             </tr>
           ))}
