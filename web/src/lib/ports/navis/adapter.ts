@@ -214,21 +214,44 @@ export function membershipFromUnits(
     if (firstGate === undefined) return true;
     const tin = toIso(u.timestamps?.timeIn);
     const tout = toIso(u.timestamps?.timeOut);
-    if (tin) return Date.parse(tin) >= firstGate - SLACK;
-    if (tout) return Date.parse(tout) >= firstGate - SLACK;
-    return true; // advised but not arrived yet: a current record
+    // Part of this trip if it started or ended around our first gate move or later: the empty
+    // trip's record starts before the pickup (when the empty arrived) and ends at it.
+    if (!tin && !tout) return true; // advised but not arrived yet: a current record
+    return [tin, tout].some((t) => t && Date.parse(t) >= firstGate - SLACK);
   });
   const ours = (u: N4Unit) => same(u.departOrderNbr, bookingNumber) && (!u.line || !lineId || same(u.line, lineId));
-  const mine = relevant.filter(ours);
-  if (mine.length) {
-    // The full-trip record, if there is one: it says whether the box is at the terminal or loaded.
-    const full = mine.filter((u) => !isEmptyRecord(u)).sort((a, b) => (toIso(b.timestamps?.timeIn) ?? "").localeCompare(toIso(a.timestamps?.timeIn) ?? ""))[0];
-    return { result: "confirmed", ...(full ? { record: full } : {}) };
-  }
+  const timeIn = (u: N4Unit) => toIso(u.timestamps?.timeIn) ?? "";
+  const newestFirst = (a: N4Unit, b: N4Unit) => timeIn(b).localeCompare(timeIn(a));
+  // The export (full) trip decides. The empty trip only says where the box was picked up: a box
+  // picked up empty for this booking can come back full on another one (rolled to a later sailing).
+  const fullOurs = relevant.filter((u) => ours(u) && !isEmptyRecord(u)).sort(newestFirst)[0];
+  const fullElsewhere = relevant.filter((u) => u.departOrderNbr?.trim() && !ours(u) && !isEmptyRecord(u)).sort(newestFirst)[0];
+  if (fullOurs && (!fullElsewhere || timeIn(fullOurs) >= timeIn(fullElsewhere))) return { result: "confirmed", record: fullOurs };
+  if (fullElsewhere) return { result: "moved", seenAt: toIso(fullElsewhere.timestamps?.timeIn) };
+  if (relevant.some(ours)) return { result: "confirmed" };
   const elsewhere = relevant.filter((u) => u.departOrderNbr?.trim() && !ours(u));
   if (elsewhere.length === 0) return { result: "unconfirmed" };
   const seen = elsewhere.map((u) => toIso(u.timestamps?.timeIn)).filter((t): t is string => !!t).sort();
   return { result: "moved", seenAt: seen[seen.length - 1] ?? null };
+}
+
+/**
+ * For the connection check: what the port's records for one container say, without anything
+ * from another booking beyond its trip type and stage (R-017).
+ */
+export function describeRecords(c: Pick<Container, "number">, records: N4Unit[], bookingNumber: string): string {
+  const mine = records.filter((u) => same(u.unitId, c.number));
+  if (!mine.length) return "no records";
+  return mine
+    .map((u) => {
+      const trip = isEmptyRecord(u) ? "empty trip" : "full trip";
+      const where = same(u.departOrderNbr, bookingNumber) ? "this booking" : u.departOrderNbr?.trim() ? "another booking" : "no booking";
+      const stage = stageFromTransit(u.transitState);
+      const st = u.transitState ? `${u.transitState}${stage === "LOADED_ON_VESSEL" && !isEmptyRecord(u) ? ", loaded" : ""}` : "no state";
+      const tin = toIso(u.timestamps?.timeIn);
+      return `${trip} on ${where} (${st}${tin ? `, in ${tin.slice(0, 10)}` : ""})`;
+    })
+    .join("; ");
 }
 
 /**
@@ -267,6 +290,7 @@ export async function checkMembership(
       const all = await client.query<N4Unit>("inventory/units", { predicate: `unitId=${c.number}`, maxPages: 1 });
       if (all.some((u) => !same(u.unitId, c.number))) narrowed = false;
       m = membershipFromUnits(c, all, bookingNumber, lineId);
+      trace(`  ${c.number}: ${describeRecords(c, all, bookingNumber)} → ${m.result}${m.result === "confirmed" && m.record ? " (status from its full trip)" : ""}`);
     } catch {
       failed++;
       m = { result: "unconfirmed" };

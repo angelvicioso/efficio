@@ -313,5 +313,21 @@ describe("confirming containers still belong to the booking (S-064)", () => {
     expect(s.onFile).toBe(false);
     expect(trace.join("\n")).toMatch(/none with this carrier ✗ \(the port has it under .*\(MAEU\), .*\(MSCU\)\)/);
   });
+
+  it("moves a box that was picked up empty here but came back full on another booking (rolled)", async () => {
+    const { membershipFromUnits, describeRecords } = await import("../ports/navis/adapter");
+    const c = { number: "MRSU0425608", emptyPickedUpAt: "2026-11-24T19:28:00.000Z", fullGateInAt: null };
+    const emptyHere = { unitId: "MRSU0425608", departOrderNbr: "721755197", line: "MAE", freightKind: "MTY", transitState: "S70_DEPARTED", timestamps: { timeIn: ms2("2026-11-20T10:00:00Z"), timeOut: ms2("2026-11-24T19:28:00Z") } };
+    const fullThere = { unitId: "MRSU0425608", departOrderNbr: "OTHER0001", line: "MAE", freightKind: "FCL", transitState: "S60_LOADED", timestamps: { timeIn: ms2("2026-12-28T15:00:00Z") } };
+    expect(membershipFromUnits(c, [emptyHere, fullThere], "721755197", "MAE")).toEqual({ result: "moved", seenAt: "2026-12-28T15:00:00.000Z" });
+    // Only the empty trip known: still ours, status unknown beyond "picked up".
+    expect(membershipFromUnits(c, [emptyHere], "721755197", "MAE")).toEqual({ result: "confirmed" });
+    // A newer full trip here wins over an older one elsewhere.
+    const fullHere = { ...fullThere, departOrderNbr: "721755197", timestamps: { timeIn: ms2("2026-12-29T15:00:00Z") } };
+    expect(membershipFromUnits(c, [emptyHere, fullThere, fullHere], "721755197", "MAE").result).toBe("confirmed");
+    const text = describeRecords(c, [emptyHere, fullThere], "721755197");
+    expect(text).toBe("empty trip on this booking (S70_DEPARTED, in 2026-11-20); full trip on another booking (S60_LOADED, loaded, in 2026-12-28)");
+    expect(text).not.toContain("OTHER0001");
+  });
 });
 
