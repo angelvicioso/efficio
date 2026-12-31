@@ -263,12 +263,21 @@ export class BookingService {
     for (const [k, v] of cache) if (now.getTime() - v.at > LOOKUP_REUSE_MS) cache.delete(k);
     const hit = cache.get(key);
     if (hit) return { ...hit.result, reused: true };
+    // The limit is on different bookings: re-checking one already looked up this hour is free.
     const since = new Date(now.getTime() - 60 * 60_000).toISOString();
-    const { n } = this.db.prepare("SELECT COUNT(*) AS n FROM booking_lookups WHERE user_id = ? AND at > ?").get(who.userId, since) as { n: number };
-    if (n >= LOOKUP_LIMIT_PER_HOUR) {
-      const { first } = this.db.prepare("SELECT MIN(at) AS first FROM booking_lookups WHERE user_id = ? AND at > ?").get(who.userId, since) as { first: string };
+    const seen = this.db
+      .prepare("SELECT 1 FROM booking_lookups WHERE user_id = ? AND booking_number = ? AND at > ? LIMIT 1")
+      .get(who.userId, bookingNumber, since);
+    const { n } = this.db.prepare("SELECT COUNT(DISTINCT booking_number) AS n FROM booking_lookups WHERE user_id = ? AND at > ?").get(who.userId, since) as { n: number };
+    if (!seen && n >= LOOKUP_LIMIT_PER_HOUR) {
+      const { first } = this.db
+        .prepare("SELECT MIN(f) AS first FROM (SELECT MIN(at) AS f FROM booking_lookups WHERE user_id = ? AND at > ? GROUP BY booking_number)")
+        .get(who.userId, since) as { first: string };
       const mins = Math.max(1, Math.ceil((Date.parse(first) + 60 * 60_000 - now.getTime()) / 60_000));
-      throw new BookingError(`That's ${LOOKUP_LIMIT_PER_HOUR} look-ups in the last hour, the limit. Try again in ${mins} minute${mins === 1 ? "" : "s"}, or track the booking in Efficio.`, "rate_limited");
+      throw new BookingError(
+        `That's ${LOOKUP_LIMIT_PER_HOUR} different bookings looked up in the last hour, the limit. Bookings already looked up this hour can still be checked again. Try a new one in ${mins} minute${mins === 1 ? "" : "s"}, or track the booking in Efficio.`,
+        "rate_limited",
+      );
     }
     const log = (carrierCode: string | null, found: boolean) =>
       this.db

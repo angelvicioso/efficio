@@ -29,7 +29,7 @@ tracked unless track_booking said so.
 Container counts add up: booked = loaded + at terminal not loaded + out not returned + never picked up;
 boxes in moved_to_another_booking are counted separately. Use these fields rather than inferring
 "unaccounted" containers. money_usd of 0 means nothing is owed at the company's rates (see money_note),
-not that money is unavailable. Look-ups are limited per hour, so check each booking once per question.`;
+not that money is unavailable. Look-ups are limited to 20 different bookings per hour (re-checks of the same booking are free); check each booking once per question.`;
 
 const org = z.string().max(80).optional().describe("Organization slug. Leave out unless you are a super admin (see list_organizations).");
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
@@ -103,7 +103,7 @@ export function buildMcpServer(deps: McpDeps, user: User, scope: string = "effic
     {
       title: "Look up any booking",
       description:
-        "Look up a booking at Port Houston without tracking it: same details as get_booking (dates, cutoffs, containers, holds), live from the port. Use it for bookings the company doesn't track; tracked ones come back from Efficio. Not saved, no alerts; money figures are estimates using the company's own rates. Limited to 20 look-ups per hour per person. The result has a track_in_efficio link: offer it if the user wants to keep following the booking.",
+        "Look up a booking at Port Houston without tracking it: same details as get_booking (dates, cutoffs, containers, holds), live from the port. Use it for bookings the company doesn't track; tracked ones come back from Efficio. Not saved, no alerts; money figures are estimates using the company's own rates. Limited to 20 different bookings per hour per person (re-checking one is free). The result has a track_in_efficio link: offer it if the user wants to keep following the booking.",
       inputSchema: {
         booking_number: z.string().min(1).max(40),
         carrier: z.string().length(4).optional().describe("Carrier SCAC code, e.g. MAEU. Leave out to find it automatically."),

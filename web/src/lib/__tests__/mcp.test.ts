@@ -221,13 +221,15 @@ describe("one-off booking look-ups (S-070)", () => {
     expect((db.prepare("SELECT COUNT(*) AS n FROM booking_lookups").get() as { n: number }).n).toBe(0);
   });
 
-  it("allows 20 look-ups an hour per person", async () => {
+  it("allows 20 different bookings an hour per person", async () => {
     const { tokens, ann, gia, tool } = await setup();
     const { token } = tokens.create(ann.id, "ChatGPT");
     for (let i = 0; i < 20; i++) await tool(token, "lookup_booking", { booking_number: `ZZZ${1000 + i}` });
     const blocked = await tool(token, "lookup_booking", { booking_number: "HOU1005" });
     expect(blocked.isError).toBe(true);
-    expect(blocked.text).toMatch(/20 look-ups in the last hour/);
+    expect(blocked.text).toMatch(/20 different bookings looked up in the last hour/);
+    // One already looked up this hour can be checked again.
+    expect((await tool(token, "lookup_booking", { booking_number: "ZZZ1003" })).text).not.toMatch(/limit/);
     // Someone else isn't affected.
     const other = tokens.create(gia.id, "ChatGPT").token;
     expect((await tool(other, "lookup_booking", { booking_number: "HOU1005" })).isError).toBe(false);

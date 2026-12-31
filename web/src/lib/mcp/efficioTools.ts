@@ -286,7 +286,7 @@ export class EfficioTools {
       organization: org.name,
       already_tracked: false,
       looked_up_live: true,
-      note: `${r.reused ? "Reused from a look-up in the last 10 minutes (not counted). " : ""}One-off look-up straight from the port: not tracked, so no alerts or history. ${LOOKUP_LIMIT_PER_HOUR} look-ups per hour; asking again about the same booking within 10 minutes is free. To follow it, offer to track it (track_booking), or the track_in_efficio link.`,
+      note: `${r.reused ? "Reused from a look-up in the last 10 minutes (not counted). " : ""}One-off look-up straight from the port: not tracked, so no alerts or history. Limit: ${LOOKUP_LIMIT_PER_HOUR} different bookings per hour; re-checking one already looked up this hour is free. To follow it, offer to track it (track_booking), or the track_in_efficio link.`,
       track_in_efficio: this.link(org, `?${track}`),
       ...d,
     };
