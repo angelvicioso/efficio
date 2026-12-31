@@ -65,6 +65,7 @@ Stories are **Draft** until their blocking questions are answered and acceptance
 | S-069 | As an **exporter**, I want to **connect Efficio from ChatGPT or Claude.ai by signing in**, without copying a key, so anyone on my team can ask about our bookings. | S-066 | **Built** (D-048). Test with real ChatGPT on Render |
 | S-070 | As an **exporter**, I want to **ask my AI assistant about any booking without tracking it**, and track it from there if I want, so I can check a booking before committing to follow it. | S-066 | **Built** (D-049) |
 | S-071 | As an **exporter**, I want my **AI assistant to start tracking a booking when I ask**, without going to Efficio, so following a booking is one sentence. | S-070 | **Built** (D-050) |
+| S-072 | As an **exporter**, I want an **estimate of chassis days when empties came from an off-port depot** (no pickup in port data), e.g. assuming a typical pickup lead time before the full gate-in, clearly labeled as an estimate, so depot bookings don't show $0 chassis cost. | S-060 | **Parked** (Eduardo, Dec 31): skip for now. Needs how often Grace picks up CMA CGM empties at depots, and a typical lead time (Orlando). |
 
 ### E-04 · Multi-party collaboration (P-001)
 | ID | Story | Blocked by | Status |
