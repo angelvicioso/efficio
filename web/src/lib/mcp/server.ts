@@ -25,7 +25,11 @@ month), use activity_stats and mention its notes when they matter (estimates, tr
 For a booking the company doesn't track, use lookup_booking (one-off, live, not saved). Afterwards,
 offer to track it: track_booking does that when the user says yes (only then). If tracking isn't
 allowed on this connection, give the track_in_efficio link instead. Never claim a booking is
-tracked unless track_booking said so.`;
+tracked unless track_booking said so.
+Container counts add up: booked = loaded + at terminal not loaded + out not returned + never picked up;
+boxes in moved_to_another_booking are counted separately. Use these fields rather than inferring
+"unaccounted" containers. money_usd of 0 means nothing is owed at the company's rates (see money_note),
+not that money is unavailable. Look-ups are limited per hour, so check each booking once per question.`;
 
 const org = z.string().max(80).optional().describe("Organization slug. Leave out unless you are a super admin (see list_organizations).");
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;

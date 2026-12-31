@@ -224,13 +224,33 @@ describe("one-off booking look-ups (S-070)", () => {
   it("allows 20 look-ups an hour per person", async () => {
     const { tokens, ann, gia, tool } = await setup();
     const { token } = tokens.create(ann.id, "ChatGPT");
-    for (let i = 0; i < 20; i++) await tool(token, "lookup_booking", { booking_number: "HOU1005" });
+    for (let i = 0; i < 20; i++) await tool(token, "lookup_booking", { booking_number: `ZZZ${1000 + i}` });
     const blocked = await tool(token, "lookup_booking", { booking_number: "HOU1005" });
     expect(blocked.isError).toBe(true);
     expect(blocked.text).toMatch(/20 look-ups in the last hour/);
     // Someone else isn't affected.
     const other = tokens.create(gia.id, "ChatGPT").token;
     expect((await tool(other, "lookup_booking", { booking_number: "HOU1005" })).isError).toBe(false);
+  });
+
+  it("reuses a recent look-up of the same booking: no port call, not counted", async () => {
+    const { db, tokens, ann, tool } = await setup();
+    const { token } = tokens.create(ann.id, "ChatGPT");
+    const first = await tool(token, "lookup_booking", { booking_number: "HOU1005" });
+    const again = await tool(token, "lookup_booking", { booking_number: "HOU1005" });
+    expect(first.data.note).not.toMatch(/Reused/);
+    expect(again.data.note).toMatch(/Reused from a look-up in the last 10 minutes/);
+    expect(again.data.container_list).toEqual(first.data.container_list);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM booking_lookups").get() as { n: number }).n).toBe(1);
+  });
+
+  it("gives container counts that add up, and $0 money with a reason rather than nothing", async () => {
+    const { tokens, ann, tool } = await setup();
+    const r = await tool(tokens.create(ann.id, "ChatGPT").token, "lookup_booking", { booking_number: "HOU1001" });
+    const k = r.data.containers;
+    expect(k.loaded_on_vessel + k.at_terminal_not_loaded + k.out_not_returned + k.never_picked_up).toBe(k.booked);
+    expect(r.data.money_usd).toBeDefined();
+    if (!r.data.money_usd.already_owed && !r.data.money_usd.at_risk) expect(r.data.money_note).toMatch(/^\$0: /);
   });
 
   it("estimates money with the company's own rates; carriers get none", async () => {

@@ -103,11 +103,15 @@ export class BookingError extends Error {
 export const MAX_BATCH = 50;
 /** One-off look-ups per user per hour (S-070, D-049): keeps guessing other companies' numbers slow, and the port API calm. */
 export const LOOKUP_LIMIT_PER_HOUR = 20;
+/** Asking again about the same booking within this window reuses the answer (not counted). */
+export const LOOKUP_REUSE_MS = 10 * 60_000;
 
 export interface LookupResult {
   carrierCode: string;
   bookingNumber: string;
   snapshot: StoredSnapshot;
+  /** True when this is a recent answer reused, not a new port call. */
+  reused?: boolean;
 }
 
 /**
@@ -238,6 +242,12 @@ export class BookingService {
    * booking is stored, only a log line of who looked up what (also the rate limit). Never reads
    * other companies' tracking, so it can't reveal who else follows a booking.
    */
+  /**
+   * Recent look-ups per user, so asking about the same booking again within a few minutes (an AI
+   * re-checking, a follow-up question) neither calls the port nor counts against the hourly limit.
+   */
+  private readonly lookupCache = new Map<string, { at: number; result: LookupResult }>();
+
   async lookupOnce(
     viewer: Viewer,
     input: { carrierCode?: string; bookingNumber: string },
@@ -248,6 +258,11 @@ export class BookingService {
     if (!BOOKING_NUMBER.test(bookingNumber)) {
       throw new BookingError("Booking numbers should be 4 to 30 letters, digits or dashes.", "invalid_number");
     }
+    const cache = this.lookupCache;
+    const key = `${who.userId}|${viewer.id}|${input.carrierCode?.trim().toUpperCase() ?? ""}|${bookingNumber}`;
+    for (const [k, v] of cache) if (now.getTime() - v.at > LOOKUP_REUSE_MS) cache.delete(k);
+    const hit = cache.get(key);
+    if (hit) return { ...hit.result, reused: true };
     const since = new Date(now.getTime() - 60 * 60_000).toISOString();
     const { n } = this.db.prepare("SELECT COUNT(*) AS n FROM booking_lookups WHERE user_id = ? AND at > ?").get(who.userId, since) as { n: number };
     if (n >= LOOKUP_LIMIT_PER_HOUR) {
@@ -287,11 +302,13 @@ export class BookingService {
       error = e instanceof Error ? e.message : String(e);
     }
     log(carrierCode, !!data?.onFile);
-    return {
+    const result: LookupResult = {
       carrierCode,
       bookingNumber,
       snapshot: { id: 0, fetchedAt: data?.fetchedAt ?? now.toISOString(), source: this.adapter.source, data, error },
     };
+    if (!error) cache.set(key, { at: now.getTime(), result });
+    return result;
   }
 
   /** Who looked up what (newest first), for the super admin page. */

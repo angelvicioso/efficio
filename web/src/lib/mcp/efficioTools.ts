@@ -5,12 +5,12 @@ import type { RatesService } from "@/lib/ratesService";
 import type { ExceptionSettingsService } from "@/lib/exceptionSettingsService";
 import { attentionRank, bookingExceptions, worstSeverity, type ExceptionOptions } from "@/lib/domain/exceptions";
 import { bookingExposure, totalExposure } from "@/lib/domain/exposure";
-import { containerProgress } from "@/lib/domain/containers";
+import { containerProgress, remainingToPickUp, type ContainerProgress } from "@/lib/domain/containers";
 import { cargoCutoff, receivingStatus } from "@/lib/domain/status";
 import { groupByVessel } from "@/lib/domain/vessels";
 import { carrierName, carrierTrackingLink } from "@/lib/domain/carriers";
 import { CALENDAR_KINDS, calendarEvents, houstonDay } from "@/lib/domain/calendar";
-import { CONTAINER_STAGE_LABELS, TERMINAL_LABELS, sizeTypeLabel, type Container } from "@/lib/domain/types";
+import { CONTAINER_STAGE_LABELS, TERMINAL_LABELS, sizeTypeLabel, type Container, type PortBookingSnapshot } from "@/lib/domain/types";
 import type { Rates } from "@/lib/domain/rates";
 import { ACTIVITY_NOTES, activityStats, type ActivityGroupBy } from "@/lib/domain/activity";
 
@@ -111,15 +111,49 @@ export class EfficioTools {
       receiving_opens: houstonTime(snap?.receivingOpensAt),
       cargo_cutoff: houstonTime(snap ? cargoCutoff(snap) : null),
       vessel_departs: houstonTime(snap?.vesselVisit?.etd),
-      containers: { booked: p.booked, picked_up_empty: p.pickedUp, delivered_to_terminal: p.atTerminal, loaded_on_vessel: p.loaded },
+      containers: this.accounting(snap, p),
       exceptions: bookingExceptions(b, now, ex).map((e) => ({ severity: e.severity, issue: e.title, detail: e.detail })),
-      ...(exposure && (exposure.accrued || exposure.atRisk)
-        ? { money_usd: { already_owed: Math.round(exposure.accrued), at_risk: Math.round(exposure.atRisk) } }
-        : {}),
+      // Always present when money applies, so $0 reads as "nothing owed", not "unavailable".
+      ...(exposure ? { money_usd: { already_owed: Math.round(exposure.accrued), at_risk: Math.round(exposure.atRisk) } } : {}),
+      ...(exposure && !exposure.accrued && !exposure.atRisk ? { money_note: this.noMoneyReason(snap, rates!) } : {}),
       port_data_checked: houstonTime(b.latest?.fetchedAt),
       ...(b.latest?.error ? { port_error: b.latest.error } : {}),
       efficio_link: this.link(org, `/bookings/${b.id}`),
     };
+  }
+
+  /**
+   * Container counts that add up: booked = loaded + at terminal (not loaded) + out on the street +
+   * never picked up. Boxes moved to another booking are listed separately and not in these counts,
+   * except that the port's own pickup tally may still include them (noted when it does).
+   */
+  private accounting(snap: PortBookingSnapshot | null, p: ContainerProgress) {
+    const moved = snap?.movedOff?.length ?? 0;
+    const notPickedUp = remainingToPickUp(p);
+    return {
+      booked: p.booked,
+      picked_up_empty: p.pickedUp,
+      delivered_to_terminal: p.atTerminal,
+      loaded_on_vessel: p.loaded,
+      at_terminal_not_loaded: Math.max(0, p.atTerminal - p.loaded),
+      out_not_returned: Math.max(0, p.pickedUp - p.atTerminal),
+      never_picked_up: notPickedUp,
+      ...(moved ? { moved_to_another_booking: moved } : {}),
+      ...(moved
+        ? {
+            note:
+              `${moved} container(s) moved to another booking (see moved_to_another_booking). The port's pickup count for this booking ` +
+              `can still include them, so out_not_returned may count a moved box. never_picked_up are booked boxes nobody collected.`,
+          }
+        : {}),
+    };
+  }
+
+  private noMoneyReason(snap: PortBookingSnapshot | null, rates: Rates): string {
+    const timed = (snap?.containers ?? []).filter((c) => c.emptyPickedUpAt).length;
+    if (!snap?.containers?.length) return "$0: no containers recorded at the port yet.";
+    if (!timed) return "$0: the port has no empty pickup times for these containers, so chassis days can't be counted.";
+    return `$0: no charges at your rates (e.g. every box back within ${rates.chassisFreeDays} free chassis day(s), no storage or roll risk).`;
   }
 
   listOrganizations() {
@@ -244,13 +278,15 @@ export class EfficioTools {
     // booking's real shipper may pay different rates. Carriers get none, as in the app (D-040).
     const d: Record<string, unknown> = this.detail(org, pseudo, ex, rates);
     delete d.efficio_link;
+    if (rates) {
+      d.money_note = `${d.money_note ? `${d.money_note} ` : ""}Money figures are estimates using ${org.name}'s rates (Preferences → Rates); the booking's actual charges depend on who holds it and their rates.`;
+    }
     const track = new URLSearchParams({ track: r.bookingNumber, carrier: r.carrierCode });
     return {
       organization: org.name,
       already_tracked: false,
       looked_up_live: true,
-      note: `One-off look-up straight from the port: not tracked, so no alerts or history. ${LOOKUP_LIMIT_PER_HOUR} look-ups per hour. To follow it, offer to track it (track_booking), or the track_in_efficio link.`,
-      ...(rates ? { money_note: `Money figures are estimates using ${org.name}'s rates (Preferences → Rates); the booking's actual charges depend on who holds it and their rates.` } : {}),
+      note: `${r.reused ? "Reused from a look-up in the last 10 minutes (not counted). " : ""}One-off look-up straight from the port: not tracked, so no alerts or history. ${LOOKUP_LIMIT_PER_HOUR} look-ups per hour; asking again about the same booking within 10 minutes is free. To follow it, offer to track it (track_booking), or the track_in_efficio link.`,
       track_in_efficio: this.link(org, `?${track}`),
       ...d,
     };
