@@ -152,7 +152,12 @@ export class EfficioTools {
   private noMoneyReason(snap: PortBookingSnapshot | null, rates: Rates): string {
     const timed = (snap?.containers ?? []).filter((c) => c.emptyPickedUpAt).length;
     if (!snap?.containers?.length) return "$0: no containers recorded at the port yet.";
-    if (!timed) return "$0: the port has no empty pickup times for these containers, so chassis days can't be counted.";
+    if (!timed) {
+      const deliveredFull = (snap.containers ?? []).some((c) => c.fullGateInAt);
+      return deliveredFull
+        ? "$0 for chassis because chassis days can't be counted from port data: the port has the full containers coming in but no empty pickups, so the empties were picked up outside the terminal (usually a carrier depot). Not missing data; the trucker's or depot's records show those days."
+        : "$0: the port has no empty pickup times for these containers, so chassis days can't be counted.";
+    }
     return `$0: no charges at your rates (e.g. every box back within ${rates.chassisFreeDays} free chassis day(s), no storage or roll risk).`;
   }
 
